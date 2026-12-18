@@ -1,0 +1,80 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinData · 行情研究室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f7;color:#162e3e;font:14px/1.6 system-ui;font-variant-numeric:tabular-nums}main,header>div{max-width:1250px;margin:auto;padding:0 3%}header{background:#102f39;color:white;padding:19px 0}strong{letter-spacing:-1px;font-size:22px}header span{color:#91e9c7}header small{color:#d1e3e7}small,label{color:#56717c;font-size:13px}.flex{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1,h2,p{margin:5px 0}h1{font-size:26px}h2{font-size:17px}section,.box{background:white;border:1px solid #dde6ea;border-radius:13px;padding:18px;margin-bottom:14px}.controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:18px 0}input,select,button{font:inherit;background:white;color:#183845;border:1px solid #cfdcdf;border-radius:7px;padding:7px;max-width:100%}label>*{display:block;margin-top:4px}button,select,summary{cursor:pointer}button:hover,button.active{background:#086958;color:white}#stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}.box b{display:block;font-size:24px}#panels{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(275px,1fr);gap:14px}canvas{width:100%;height:310px;display:block;touch-action:pan-y}output{display:block;min-height:28px;color:#365060}table{font-size:13px;text-align:right;width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:9px 6px;border-bottom:1px solid #edf0f1}th{background:#f4f8f9;color:#4e6777;position:sticky;top:0}td:first-child,th:first-child{text-align:left}tr[data-code]{cursor:pointer}tr[data-code]:hover,.selected{background:#e3f5ef}.scroll{max-height:350px;overflow:auto;margin-top:10px}.up{color:#ba492c}.down{color:#06765e}details{margin:10px 0 30px}#warn{color:#993e23}#legend{padding-top:8px} @media(max-width:890px){#panels{display:block}#stats{grid-template-columns:repeat(2,1fr)}.box{margin:0 0 5px;padding:10px}.box b{font-size:20px}canvas{height:260px}section{padding:12px}}
+</style>
+<header><div class="flex"><strong><span>▰</span> FinData　<small>行情研究室</small></strong><small id="meta"></small></div></header>
+<main><div class="controls">
+<label>研究标的<select id="stock"></select></label><label>对比标的<select id="other"></select></label>
+<label>起始日期<input type="date" id="start"></label><label>结束日期<input type="date" id="end"></label>
+<label>均线窗口<select id="period"><option>5</option><option selected>20</option><option>60</option><option>120</option></select></label>
+<label>单边费用（基点）<input type="number" id="fee" value="5" min="0" max="100" step="1" style="width:102px"></label><button id="all">全部日期</button>
+</div><p id="warn" role="alert"></p>
+<div id="stats"></div>
+<div id="panels"><section><div class="flex"><h2 id="name"></h2><div id="tabs"><button>净值对比</button> <button>价格均线</button> <button>回撤</button></div></div>
+<div id="legend"></div><canvas aria-label="时间序列图，具体数值见下方明细"></canvas><output id="cursor"></output><small id="signal"></small></section>
+<section><div class="flex"><h2>区间排行</h2><select id="sector" aria-label="行业"><option value="">全部行业</option></select></div>
+<div class="scroll"><table><thead><tr><th>点击切换</th><th>收益率</th><th>最大回撤</th></tr></thead><tbody id="rank"></tbody></table></div><small>按各自可用首末收盘价计算，未强制对齐。</small></section></div>
+<section><div class="flex"><h2>数据质量与交易明细</h2><div><button id="toggle">仅看调仓</button> <button id="csv">导出区间 CSV</button></div></div><p id="quality"></p><div class="scroll"><table><thead><tr><th>日期</th><th>开盘</th><th>最高</th><th>最低</th><th>收盘</th><th>成交量</th><th>均线</th><th>动作</th><th>持有净值</th><th>策略净值</th></tr></thead><tbody id="log"></tbody></table></div></section>
+<details><summary>数据、策略与计算口径</summary>本地历史行情快照，非实时行情。按样本日期并集标记疑似缺口，无法区分停牌与漏采。对比仅在两股共同日期重设起点，图中两条标的净值均从 1 开始；策略按主标的完整区间运行，展示时同步归一化。顶部指标按主标的全部有效日期计算。回撤图显示相对历史高点的跌幅。年化波动率取相邻记录简单收益的样本标准差乘 √252。缺口可能影响波动估计。<p>策略从空仓开始，仅用区间内数据，收盘高于均线则下一条记录收盘全仓买入，否则下一条收盘清仓。交易按单边基点扣费，期末按收盘估值，不强平。不模拟交易限制、现金利息及额外滑点。样本由固定股票名单构成，仅用于历史演示。</p></details></main>
+<script>
+/*ENGINE*/
+const stocks=/*DATA*/, $=s=>document.getElementById(s),days=[...new Set(stocks.flatMap(s=>s.rows.map(r=>r[0])))].sort()
+const fmt=x=>x==null?'—':x.toFixed(2),pct=x=>x==null?'—':fmt(x*100)+'%',get=id=>stocks.find(x=>x.code===$(id).value)
+for(const s of stocks)for(const id of ['stock','other'])$(id).add(new Option(s.name+' '+s.code.slice(2),s.code))
+for(const n of new Set(stocks.map(x=>x.sector)))$('sector').add(new Option(n,n))
+$('stock').value=stocks.find(x=>x.code==='sz300750')?.code||stocks[0].code;$('other').value=stocks.find(x=>x.code==='sh600519')?.code||stocks.find(x=>x.code!==$('stock').value).code
+for(const id of ['start','end']){$(id).min=days[0];$(id).max=days.at(-1)}
+$('meta').textContent='离线快照　/　'+stocks.length+' 只股票　/　'+stocks.reduce((n,s)=>n+s.rows.length,0).toLocaleString()+' 条行情'
+let data=[],mode=0,only=false,xs=[],series=[],selected=-1
+const canvas=document.querySelector('canvas'),colors=['#007c71','#db7a31','#4665bb']
+function update(){
+ const start=$('start').value,end=$('end').value,filter=r=>r[0]>=start&&r[0]<=end
+ const stock=get('stock'),other=get('other'),rows=stock.rows.filter(filter),period=+$('period').value
+ const error=!start||!end||start>end?'请检查起止日期':!$('fee').value||!$('fee').checkValidity()?'费用需为 0 到 100 的整数':rows.length<2?'该区间有效记录不足两条，请扩大区间':''
+ $('warn').textContent=error
+ for(const el of [$('stats'),$('panels'),$('log').closest('section')])el.style.display=error?'none':''
+ if(error){data=[];xs=[];return}
+ data=simulate(rows,period,+$('fee').value)
+ const m=metrics(data.map(x=>x.close)),last=data.at(-1)
+ $('stats').innerHTML=[['区间收益',pct(m.ret)],['年化波动',pct(m.vol)],['最大回撤',pct(m.dd)],['策略收益 · 扣费后',pct(last.value-1)],['策略调仓',last.turns+' 次']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')
+ $('name').textContent=stock.name+' · '+stock.sector
+ const seen=new Set(data.map(x=>x.date)),missing=days.filter(x=>x>=start&&x<=end&&!seen.has(x))
+ $('quality').textContent=data.length+' 条有效记录　·　疑似缺口 '+missing.length+' 天 '+missing.join('、')
+ $('signal').textContent='窗口 '+period+' 条 · 下一个收盘执行 · 单边 '+$('fee').value+' bp'+(data.length<=period?'　样本不足以完成首次调仓':'')
+ $('rank').innerHTML=stocks.filter(s=>!$('sector').value||s.sector===$('sector').value).map(s=>[s,metrics(s.rows.filter(filter).map(r=>r[4]))]).filter(x=>x[1]).sort((a,b)=>b[1].ret-a[1].ret).map(([s,v])=>'<tr data-code="'+s.code+'" class="'+(s===stock?'selected':'')+'"><td>'+s.name+'</td><td class="'+(v.ret>0?'up':'down')+'">'+pct(v.ret)+'</td><td>'+pct(v.dd)+'</td></tr>').join('')
+ const map=new Map(other.rows.map(r=>[r[0],r[4]]))
+ xs=mode?data:data.filter(r=>map.has(r.date))
+ const norm=a=>a.map(x=>x/a[0]),dd=a=>{let p=0;return a.map(x=>{p=Math.max(p,x);return (x/p-1)*100})}
+ const prices=xs.map(x=>x.close),strategy=xs.map(x=>x.value)
+ series=mode===0?[[stock.name,norm(prices)],[other.name,norm(xs.map(x=>map.get(x.date)))],['均线策略',norm(strategy)]]:mode===1?[['收盘价',prices],['MA'+period,xs.map(x=>x.ma)]]:[['持有回撤 %',dd(prices)],['策略回撤 %',dd(strategy)]]
+ $('legend').replaceChildren(...series.map(([n],i)=>{const e=document.createElement('span');e.textContent='● '+n+'　';e.style.color=colors[i];return e}))
+ document.querySelectorAll('#tabs button').forEach((b,i)=>b.classList.toggle('active',i===mode))
+ selected=-1;draw();log()
+}
+function draw(){
+ const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1,c=canvas.getContext('2d')
+ canvas.width=w*d;canvas.height=h*d;c.scale(d,d);c.font='12px system-ui';c.fillStyle='#547080'
+ if(xs.length<2){$('cursor').textContent='共同交易日期不足，请更换对比标的';return}
+ const vals=series.flatMap(a=>a[1]).filter(v=>v!=null),min=Math.min(...vals),max=Math.max(...vals),gap=(max-min||1)*.07
+ const X=i=>57+i*(w-72)/(xs.length-1),Y=y=>16+(max+gap-y)*(h-51)/(max-min+2*gap)
+ for(let i=0;i<=4;i++){let n=min-gap+(max-min+gap*2)*i/4;c.fillText(fmt(n),2,Y(n)+4);c.fillStyle='#e1eaec';c.fillRect(56,Y(n),w-70,1);c.fillStyle='#547080'}
+ for(let i=0;i<(w>480?5:2);i++){let j=Math.round(i*(xs.length-1)/(w>480?4:1));c.fillText(xs[j].date,Math.min(X(j)-32,w-72),h-8)}
+ const ix=selected<0?xs.length-1:selected
+ c.fillStyle='#c6d6dc';c.fillRect(X(ix),12,1,h-44)
+ series.forEach(([,a],i)=>{c.beginPath();a.forEach((v,j)=>{if(v!==null)c.lineTo(X(j),Y(v))});c.strokeStyle=colors[i];c.lineWidth=1.8;c.stroke()
+ if(a[ix]!=null){c.fillStyle=colors[i];c.beginPath();c.arc(X(ix),Y(a[ix]),4,0,Math.PI*2);c.fill()}})
+ $('cursor').textContent=xs[ix].date+'　'+series.map(([k,v])=>k+' '+(v[ix]==null?'—':v[ix].toFixed(mode?2:4))).join('　')
+}
+const action=x=>x.action>0?'买入':x.action<0?'卖出':'—'
+function log(){$('log').innerHTML=data.filter(x=>!only||x.action).reverse().map(x=>'<tr>'+[x.date,...[x.open,x.high,x.low,x.close].map(fmt),x.volume?.toLocaleString()??'—',fmt(x.ma),action(x),x.base.toFixed(4),x.value.toFixed(4)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')||'<tr><td>无调仓</td></tr>'}
+$('toggle').onclick=()=>{only=!only;$('toggle').textContent=only?'显示全部':'仅看调仓';log()}
+$('csv').onclick=()=>{if(!data.length)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff日期,开盘,最高,最低,收盘,成交量,均线,调仓,持有净值,策略净值\n'+data.map(x=>[x.date,x.open,x.high,x.low,x.close,x.volume,x.ma,action(x),x.base,x.value].join(',')).join('\n')],{type:'text/csv'}));a.download=$('stock').value+'-MA'+$('period').value+'-'+$('fee').value+'bp.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+canvas.onpointermove=e=>{selected=Math.max(0,Math.min(xs.length-1,Math.round((e.clientX-canvas.getBoundingClientRect().left-57)/(canvas.clientWidth-72)*(xs.length-1))));draw()}
+canvas.onpointerleave=()=>{selected=-1;draw()}
+window.onresize=draw
+$('rank').onclick=e=>{let r=e.target.closest('[data-code]');if(r){$('stock').value=r.dataset.code;update()}}
+document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>{mode=i;update()})
+document.querySelectorAll('input,select').forEach(x=>x.onchange=update)
+$('all').onclick=()=>{$('start').value=days[0];$('end').value=days.at(-1);update()}
+$('all').click()
+</script></html>
