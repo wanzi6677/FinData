@@ -10,6 +10,7 @@
 <label>单边费用（基点）<input type="number" id="fee" value="5" min="0" max="100" step="1" style="width:102px"></label><button id="all">全部日期</button>
 </div><p id="warn" role="alert"></p>
 <div id="stats"></div>
+<section id="risk" aria-live="polite"></section>
 <div id="panels"><section><div class="flex"><h2 id="name"></h2><div id="tabs"><button>净值对比</button> <button>价格均线</button> <button>回撤</button></div></div>
 <div id="legend"></div><canvas aria-label="时间序列图，具体数值见下方明细"></canvas><output id="cursor"></output><small id="signal"></small></section>
 <section><div class="flex"><h2>区间排行</h2><select id="sector" aria-label="行业"><option value="">全部行业</option></select></div>
@@ -32,10 +33,15 @@ function update(){
  const stock=get('stock'),other=get('other'),rows=stock.rows.filter(filter),period=+$('period').value
  const error=!start||!end||start>end?'请检查起止日期':!$('fee').value||!$('fee').checkValidity()?'费用需为 0 到 100 的整数':rows.length<2?'该区间有效记录不足两条，请扩大区间':''
  $('warn').textContent=error
- for(const el of [$('stats'),$('panels'),$('log').closest('section')])el.style.display=error?'none':''
+ for(const el of [$('stats'),$('risk'),$('panels'),$('log').closest('section')])el.style.display=error?'none':''
  if(error){data=[];xs=[];return}
  data=simulate(rows,period,+$('fee').value)
  const m=metrics(data.map(x=>x.close)),last=data.at(-1)
+ const e=m.episode
+ $('risk').textContent=e?
+  '最大回撤 '+pct(m.dd)+'　峰值 '+data[e.peak].date+'（'+fmt(data[e.peak].close)+'） → 谷底 '+data[e.trough].date+'（'+fmt(data[e.trough].close)+'）　'+
+  (e.recovery===null?'截至区间末仍未恢复':'恢复至前高 '+data[e.recovery].date+' · 谷底后 '+(e.recovery-e.trough)+' 个有效交易日'):
+  '所选区间内收盘价未发生回撤'
  $('stats').innerHTML=[['区间收益',pct(m.ret)],['年化波动',pct(m.vol)],['最大回撤',pct(m.dd)],['策略收益 · 扣费后',pct(last.value-1)],['策略调仓',last.turns+' 次']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')
  $('name').textContent=stock.name+' · '+stock.sector
  const seen=new Set(data.map(x=>x.date)),missing=days.filter(x=>x>=start&&x<=end&&!seen.has(x))

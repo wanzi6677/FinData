@@ -1,12 +1,19 @@
 function metrics(a){
  if(!a.length)return null
- let peak=a[0],dd=0,mean=0,m2=0
+ let peak=0,dd=0,mean=0,m2=0,episode=null
  for(let i=1;i<a.length;i++){
-  peak=Math.max(peak,a[i]);dd=Math.max(dd,1-a[i]/peak)
+  if(a[i]>=a[peak])peak=i
+  const loss=1-a[i]/a[peak]
+  if(loss>dd){
+   dd=loss
+   episode={peak,trough:i,recovery:null}
+  }else if(episode&&episode.recovery===null&&a[i]>=a[episode.peak]){
+   episode.recovery=i
+  }
   const r=a[i]/a[i-1]-1,delta=r-mean
   mean+=delta/i;m2+=delta*(r-mean)
  }
- return {ret:a.at(-1)/a[0]-1,dd,vol:a.length<3?null:Math.sqrt(m2/(a.length-2)*252)}
+ return {ret:a.at(-1)/a[0]-1,dd,episode,vol:a.length<3?null:Math.sqrt(m2/(a.length-2)*252)}
 }
 // At close t, execute only the signal computed after the previous close.
 function simulate(rows,period,fee){
