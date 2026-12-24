@@ -44,8 +44,17 @@ function update(){
   '所选区间内收盘价未发生回撤'
  $('stats').innerHTML=[['区间收益',pct(m.ret)],['年化波动',pct(m.vol)],['最大回撤',pct(m.dd)],['策略收益 · 扣费后',pct(last.value-1)],['策略调仓',last.turns+' 次']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')
  $('name').textContent=stock.name+' · '+stock.sector
- const seen=new Set(data.map(x=>x.date)),missing=days.filter(x=>x>=start&&x<=end&&!seen.has(x))
- $('quality').textContent=data.length+' 条有效记录　·　疑似缺口 '+missing.length+' 天 '+missing.join('、')
+ const calendar=days.filter(x=>x>=start&&x<=end)
+ const ranges=gaps(calendar,new Set(data.map(x=>x.date)))
+ const quality=$('quality')
+ quality.textContent=data.length+' 条有效记录 · 股票池样本日 '+calendar.length+' 天 · 疑似缺口 '+(calendar.length-data.length)+' 天（'+ranges.length+' 段）'
+ if(ranges.length){
+  quality.append('。仅依据股票池日期并集，停牌、上市时间和漏采等原因需另行核实。')
+  for(const gap of ranges){
+   const where=gap.start===calendar[0]?'区间开头':gap.end===calendar.at(-1)?'区间末尾':'区间内部'
+   quality.append(document.createElement('br'),where+' · '+gap.start+(gap.count>1?' 至 '+gap.end:'')+'（'+gap.count+' 个样本日）')
+  }
+ }
  $('signal').textContent='窗口 '+period+' 条 · 下一个收盘执行 · 单边 '+$('fee').value+' bp'+(data.length<=period?'　样本不足以完成首次调仓':'')
  $('rank').innerHTML=stocks.filter(s=>!$('sector').value||s.sector===$('sector').value).map(s=>[s,metrics(s.rows.filter(filter).map(r=>r[4]))]).filter(x=>x[1]).sort((a,b)=>b[1].ret-a[1].ret).map(([s,v])=>'<tr data-code="'+s.code+'" class="'+(s===stock?'selected':'')+'"><td>'+s.name+'</td><td class="'+(v.ret>0?'up':'down')+'">'+pct(v.ret)+'</td><td>'+pct(v.dd)+'</td></tr>').join('')
  const map=new Map(other.rows.map(r=>[r[0],r[4]]))

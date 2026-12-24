@@ -29,4 +29,19 @@ function simulate(rows,period,fee){
   return {date,open,high,low,close,volume,ma,value,held,action,turns,base:close/rows[0][4]}
  })
 }
-if(typeof module!=='undefined')module.exports={metrics,simulate}
+// Both inputs cover the selected interval. Consecutive means adjacent in the sample calendar.
+function gaps(calendar,observed){
+ const ranges=[]
+ let gap=null
+ for(const date of calendar){
+  if(observed.has(date)){gap=null;continue}
+  if(!gap){
+   gap={start:date,end:date,count:0}
+   ranges.push(gap)
+  }
+  gap.end=date
+  gap.count++
+ }
+ return ranges
+}
+if(typeof module!=='undefined')module.exports={metrics,simulate,gaps}

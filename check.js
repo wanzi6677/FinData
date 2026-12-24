@@ -1,5 +1,12 @@
-const {metrics,simulate}=require('./engine')
+const {metrics,simulate,gaps}=require('./engine')
 const assert=require('node:assert/strict')
+const calendar=[1,2,3,6,7,8]
+assert.deepEqual(gaps(calendar,new Set([2,7])),[
+ {start:1,end:1,count:1},{start:3,end:6,count:2},{start:8,end:8,count:1}
+])
+assert.deepEqual(gaps(calendar,new Set(calendar)),[])
+assert.deepEqual(gaps([],new Set()),[])
+console.log('PASS: leading, internal and trailing gaps across non-sample dates')
 const rows=[100,120,90,80,110].map((x,i)=>[i,0,0,0,x,0])
 const r=simulate(rows,2,10)
 assert.equal(r[1].held,0)
