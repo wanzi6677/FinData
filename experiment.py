@@ -71,6 +71,10 @@ def rank(stocks,dates,metric):
     return sorted(values,key=lambda v:(-v[1] if metric=="momentum" else v[1],v[0]))
 
 
+class InsufficientData(ValueError):
+    pass
+
+
 def run(stocks,plan,bps):
     validate(plan)
     if type(bps)!=int or not 0<=bps<=100:
@@ -90,7 +94,7 @@ def run(stocks,plan,bps):
         observed=days[t-n:t+1]
         ranking=rank(stocks,observed,plan["metric"])
         if len(ranking)<=k:
-            raise ValueError(days[t]+" 有效标的不足，无法形成对照组")
+            raise InsufficientData(days[t]+" 有效标的不足，无法形成对照组")
         current={code for code,_ in ranking}
         # Freeze ranks at the signal. Delay the entire rebalance until both books can trade.
         required=current|previous
@@ -118,7 +122,7 @@ def run(stocks,plan,bps):
         rounds.append(dict(start=days[t-n],signal=days[t],delay=i-t-1,exitDelay=j-i-h,entry=entry,exit=exit_day,
                            rows=evidence,a=a,b=b,nav=strategy,base=benchmark))
     if not rounds:
-        raise ValueError("没有完整验证窗口，请缩短回看或持有期")
+        raise InsufficientData("没有完整验证窗口，请缩短回看或持有期")
     return dict(plan=plan,bps=bps,rounds=rounds,version=VERSION,
                 wins=sum(w["a"]>w["b"] for w in rounds))
 
@@ -128,11 +132,15 @@ def digest(value):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def save(db,key,report):
+    db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, result TEXT NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO runs VALUES (?,?)",(key,json.dumps(report,allow_nan=False)))
+
+
 def archive(path,report):
     key=digest(report)
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, result TEXT NOT NULL)")
-        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?)",(key,json.dumps(report,allow_nan=False)))
+        save(db,key,report)
     return key
 
 

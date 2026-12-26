@@ -16,6 +16,14 @@
 <label>入选数量<select id="count"></select></label>
 <label>单边成本（基点）<input type="number" min="0" max="100" required id="bps" value="5"></label><button class="action">运行滚动验证 →</button></form>
 <p id="msg" role="status"></p></section>
+<section id="batch">
+<div class="row"><h2>参数敏感性实验</h2><nav><button id="resume" hidden>继续原任务</button><button id="cancel" hidden>取消任务</button><button class="action" id="submit">批量验证</button></nav></div>
+<p class="note">沿用上方单边成本，遍历全部排序指标、回看期、持有期与入选数量。各组合起止日不同，仅用于比较规则对参数的敏感性。</p>
+<progress id="bar" value="0" max="1" style="width:100%;accent-color:#007660;height:14px"></progress>
+<div class="row"><b id="status" role="status">等待提交</b><span class="note" id="info"></span></div>
+<details id="breakdown" hidden><summary>逐组查看结果与跳过原因</summary>
+<div class="scroll"><table><thead><tr><th>指标</th><th>回看 / 持有</th><th>数量</th><th>验证区间</th><th>策略累计</th><th>基准累计</th><th>证据</th></tr></thead><tbody id="variants"></tbody></table></div></details>
+</section>
 <article id="results" hidden>
 <div class="grid"><section><div class="row"><h2>02　样本外分段表现</h2><small id="period"></small></div><div id="metrics" class="metrics"></div><svg viewBox="0 0 650 206" id="plot"></svg>
 <p class="note">信号日收盘后锁定排名，最早下一交易日收盘成交。新旧组合任一方缺价，整体延后。每期全卖全买，策略和基准均扣双边成本。</p>
@@ -89,6 +97,68 @@ $('prompt').oninput=clearResult
 $('prompt').onsubmit=e=>{e.preventDefault();task('plan',{q:$('q').value})}
 $('config').onsubmit=e=>{e.preventDefault();task('run',{plan:Object.fromEntries(fields.map(k=>[k,k==='metric'?$(k).value:+$(k).value])),bps:+$('bps').value})}
 $('log').onchange=e=>{if(e.target.value)task('restore',{id:e.target.value})}
+let active,stream,watchVersion=0
+const states={queued:'排队中',running:'计算中',cancelled:'已取消，可从断点继续',failed:'任务失败，可重试',done:'验证完成'}
+function refreshBatch(j){
+ active=j
+ const busy=['queued','running'].includes(j.state)
+ $('submit').disabled=busy
+ $('cancel').hidden=!busy
+ $('bar').max=j.total;$('bar').value=j.done
+ $('status').textContent=states[j.state]+'　'+j.done+' / '+j.total+'　·　'+j.bps+' bp'
+ $('info').textContent=j.error||'任务 '+j.id.slice(0,8)+'　·　第 '+j.attempt+' 次执行'
+ $('resume').hidden=!['failed','cancelled'].includes(j.state)
+ $('resume').textContent='继续原任务 · '+j.bps+' bp'
+}
+function showRows(j){
+ const rows=$('variants');rows.replaceChildren()
+ $('breakdown').hidden=!j.results.length
+ const valid=j.results.filter(v=>v.id)
+ if(!j.error)$('info').textContent='可复核 '+valid.length+' 组　·　跳过 '+(j.done-valid.length)+' 组　·　领先基准 '+valid.filter(v=>v.nav>v.base).length+' 组'
+ for(const v of j.results){
+ const tr=rows.insertRow(),p=v.plan
+ for(const text of [{momentum:'涨幅',low_vol:'低波动',low_drawdown:'低回撤'}[p.metric],p.lookback+' / '+p.hold,p.count])tr.insertCell().textContent=text
+ if(v.skip){const td=tr.insertCell();td.colSpan=4;td.textContent=v.skip;continue}
+ for(const text of [v.start+' → '+v.end,pct(v.nav-1),pct(v.base-1)])tr.insertCell().textContent=text
+ const button=document.createElement('button');button.textContent='复核 ↗'
+ button.onclick=async()=>{await task('restore',{id:v.id});$('results').scrollIntoView({behavior:'smooth'})}
+ tr.insertCell().append(button)
+ }
+}
+async function watch(id){
+ const version=++watchVersion
+ stream?.close()
+ $('breakdown').hidden=true
+ const res=await fetch('/studies/'+id),j=await res.json()
+ if(version!==watchVersion)return
+ if(!res.ok)throw Error(j.error)
+ refreshBatch(j)
+ if(!['queued','running'].includes(j.state)){showRows(j);return}
+ stream=new EventSource('/studies/'+id+'/events')
+ stream.onmessage=e=>{
+ if(version!==watchVersion)return
+ const item=JSON.parse(e.data)
+ refreshBatch(item)
+ if(!['queued','running'].includes(item.state))watch(id).catch(batchError)
+ }
+ stream.onerror=()=>{$('info').textContent='连接中断，等待重连…'}
+}
+function batchError(e){$('status').textContent=e.message;$('submit').disabled=false}
+$('submit').onclick=async()=>{
+ if(!$('config').reportValidity())return
+ $('submit').disabled=true
+ $('resume').hidden=true
+ try{
+ const {data}=await post('studies',{bps:+$('bps').value})
+ try{localStorage.setItem('study-'+meta.scope,data.id)}catch{}
+ await watch(data.id)
+ }catch(e){batchError(e)}
+}
+$('cancel').onclick=async()=>{
+ try{await post('studies/'+active.id+'/cancel',{attempt:active.attempt});await watch(active.id)}
+ catch(e){batchError(e)}
+}
+$('resume').onclick=()=>{clearResult();$('bps').value=active.bps;$('submit').click()}
 fetch('/universe').then(r=>r.json()).then(m=>{
  meta=m;const n=Object.keys(m.names).length
  $('scope').textContent=(m.demo?'合成数据':'本地历史行情')+'　·　全池 '+n+' 只　·　'+m.start+' 至 '+m.end+'　·　独立于双标的页面'
@@ -96,5 +166,7 @@ fetch('/universe').then(r=>r.json()).then(m=>{
  $('count').value=n>4?3:n>2?2:1; $('q').value='过去60期涨幅最高的'+$('count').value+'只，每20期调仓'
  try{records=JSON.parse(localStorage.getItem('runs'+m.demo))||[]}catch{}
  historyMenu();$('config').requestSubmit()
+ $('status').textContent='可验证 '+m.grid+' 组参数'
+ try{const id=localStorage.getItem('study-'+m.scope);if(id)watch(id).catch(batchError)}catch{}
 }).catch(e=>$('msg').textContent=e.message)
 </script></html>

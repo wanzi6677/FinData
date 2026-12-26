@@ -1,6 +1,23 @@
 # FinAgent · 双标的历史行情研究
 
-Python 3.11+，无第三方依赖。运行 python research.py 或双击 start.cmd，浏览器打开 http://127.0.0.1:8770/ 。默认使用四只虚构股票。若已配置 .local-path 则读取指定的 SQLite 文件，使用 python research.py --demo 可强制进入模拟模式。行情不会上传。服务只监听本机，Ctrl+C 停止。
+Python 3.11+，FastAPI 与 Uvicorn。在项目目录首次安装依赖。
+
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe research.py
+~~~
+
+也可在安装后双击 start.cmd，浏览器打开 http://127.0.0.1:8770/ 。默认使用四只虚构股票。若已配置 .local-path 则读取指定的 SQLite 文件，在虚拟环境中使用 python research.py --demo 可强制进入模拟模式。行情不会上传。服务只监听本机，Ctrl+C 停止。
+
+## 后台参数实验
+
+打开 /lab，设置单边成本后点击“批量验证”。无需模型或 Redis。查看进度、取消、刷新页面后继续原任务，展开表格点击“复核”回放任一有效组合。相同成本、数据和引擎版本的已完成任务直接复用。想观察一次新任务，可改变单边成本。
+
+- POST /studies 接收一个整数 bps，返回 202 与任务 ID。SQLite 以数据摘要、引擎版本、参数空间、演示标记和成本作为去重依据。GET /studies/{id}/events 通过 SSE 推送进度，GET /studies/{id} 返回已计算的各组结果。
+- POST /studies/{id}/cancel 指定整数 attempt 取消本轮。再次提交相同成本即可重试。每个组合的进度和快照在同一事务中提交，旧轮次的迟到结果会被丢弃。应用重启从已提交的组合后继续，最多重新计算一个未提交组合。缺少对照组时标记跳过并继续，其他异常转入失败状态。
+- 单机单服务进程、一个后台工作线程。不要让多个实例共享同一个归档库。研究页在线时可断开浏览器，任务仍由本地服务运行。各参数对应的起止日不同，结果不作全局收益排名。
+- 在虚拟环境安装测试依赖后执行 python -m unittest check_studies check_cache check_research check_walk。覆盖并发去重、取消旧轮次、归档回滚、恢复与数据隔离。另有 node check.js 与 python audit_pairs.py。
 
 ## 滚动实验室
 
@@ -59,7 +76,6 @@ Python 3.11+，无第三方依赖。运行 python research.py 或双击 start.cm
 本机 Python 负责 HTTP 服务和模型调用，Docker Compose 仅负责 Redis。继续使用普通的 python research.py 可完全关闭缓存。在 PowerShell 中执行以下命令启用。
 
 ~~~powershell
-python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-cache.txt
 docker compose up -d --wait cache
 .\.venv\Scripts\python.exe research.py --cache

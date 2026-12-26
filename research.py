@@ -3,7 +3,6 @@ import json, math, sqlite3, sys, time
 from contextlib import closing
 from datetime import date
 from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from statistics import stdev, correlation
 from sample import generate
@@ -121,73 +120,135 @@ def route(q,planner=local_plan):
     return "unavailable","关键词回退"
 
 
-class Handler(BaseHTTPRequestHandler):
-    def send(self,value,status=200,source=None):
-        html=isinstance(value,bytes)
-        data=value if html else json.dumps(value,allow_nan=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type",("text/html" if html else "application/json")+"; charset=utf-8")
-        self.send_header("Content-Length",str(len(data)))
-        self.send_header("Cache-Control","no-store")
-        if source:
-            self.send_header("X-Plan-Source",source)
-        self.end_headers()
-        self.wfile.write(data)
+def create_app(stocks,log,demo=False,cache=False):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from fastapi import FastAPI, Request, Response
+    from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+    from fastapi.exceptions import RequestValidationError
+    from studies import Studies
 
-    def do_GET(self):
-        if self.headers.get("Host")!="127.0.0.1:8770":
-            return self.send_error(403)
-        if self.path=="/":
-            self.send((ROOT/"research.html").read_bytes())
-        elif self.path=="/lab":
-            self.send((ROOT/"lab.html").read_bytes())
-        elif self.path=="/universe":
-            self.send(meta)
-        else:
-            self.send_error(404)
+    plans=planner.Planner(chat,planner.connect() if cache else None)
+    dataset=experiment.digest(stocks)
+    jobs=Studies(log,stocks,dataset,demo)
+    dates=[d for s in stocks.values() for d in s["prices"]]
+    meta=dict(names={k:v["name"] for k,v in stocks.items()},start=min(dates),end=max(dates),
+              size=len(dates),demo=demo,grid=len(jobs.grid),scope=jobs.scope)
 
-    def do_POST(self):
-        if self.headers.get("Origin")!="http://127.0.0.1:8770":
-            return self.send_error(403)
+    @asynccontextmanager
+    async def lifespan(app):
+        jobs.start()
         try:
-            n=int(self.headers.get("Content-Length",0))
-            if not 0<n<=5000:
-                raise ValueError("请求长度无效")
-            req=json.loads(self.rfile.read(n))
-            if not isinstance(req,dict):
-                raise ValueError("请求需要 JSON 对象")
-            if self.path=="/plan":
-                plan,source=plans.resolve(req["q"])
-                self.send(plan,source=source)
-            elif self.path=="/run":
-                result=experiment.run(stocks,req["plan"],req["bps"])
-                result.update(dataset=dataset,demo=demo)
-                self.send(dict(id=experiment.archive(log,result),result=result))
-            elif self.path=="/restore":
-                self.send(dict(id=req["id"],result=experiment.restore(log,req["id"])))
-            elif self.path=="/compare":
-                self.send(compare(stocks,req["a"],req["b"],req["start"],req["end"]))
-            elif self.path=="/ask":
-                tick=time.monotonic()
-                name,via=route(req["q"])
-                self.send(dict(name=name,via=via,seconds=round(time.monotonic()-tick,2)))
-            else:
-                self.send_error(404)
-        except (OSError,HTTPException,IndexError,AttributeError,sqlite3.Error):
-            self.send({"error":"本机模型或归档服务不可用，请检查服务后重试"},503)
-        except (TypeError,ValueError,KeyError) as exc:
-            self.send({"error":str(exc)},400)
+            yield
+        finally:
+            jobs.close()
+
+    app=FastAPI(title="FinAgent",lifespan=lifespan,docs_url=None,redoc_url=None)
+
+    @app.middleware("http")
+    async def local(request: Request,call_next):
+        h=request.headers
+        host="127.0.0.1:8770"
+        if h.get("host")!=host or (request.method=="POST" and h.get("origin")!="http://"+host):
+            return JSONResponse({"error":"只允许本机页面访问"},403)
+        if request.method=="POST":
+            size=h.get("content-length","")
+            if not size.isdecimal() or len(size)>5 or not 0<int(size)<=5000:
+                return JSONResponse({"error":"请求长度无效"},400)
+        response=await call_next(request)
+        response.headers["Cache-Control"]="no-store"
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    @app.exception_handler(KeyError)
+    @app.exception_handler(ValueError)
+    @app.exception_handler(TypeError)
+    async def bad_input(request,exc):
+        return JSONResponse({"error":str(exc) if type(exc)==ValueError else "请检查请求字段与格式"},400)
+
+    @app.exception_handler(OSError)
+    @app.exception_handler(HTTPException)
+    @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(IndexError)
+    @app.exception_handler(AttributeError)
+    async def unavailable(request,exc):
+        return JSONResponse({"error":"本机模型或归档服务不可用，请检查服务后重试"},503)
+
+    @app.get("/")
+    def home():
+        return FileResponse(ROOT/"research.html")
+
+    @app.get("/lab")
+    def lab():
+        return FileResponse(ROOT/"lab.html")
+
+    @app.get("/universe")
+    def universe():
+        return meta
+
+    @app.post("/plan")
+    def plan(req:dict,response:Response):
+        value,source=plans.resolve(req["q"])
+        response.headers["X-Plan-Source"]=source
+        return value
+
+    @app.post("/run")
+    def run(req:dict):
+        result=experiment.run(stocks,req["plan"],req["bps"])
+        result.update(dataset=dataset,demo=demo)
+        return dict(id=experiment.archive(log,result),result=result)
+
+    @app.post("/restore")
+    def restore(req:dict):
+        return dict(id=req["id"],result=experiment.restore(log,req["id"]))
+
+    @app.post("/compare")
+    def compare_pair(req:dict):
+        return compare(stocks,req["a"],req["b"],req["start"],req["end"])
+
+    @app.post("/ask")
+    def ask(req:dict):
+        tick=time.monotonic()
+        name,via=route(req["q"])
+        return dict(name=name,via=via,seconds=round(time.monotonic()-tick,2))
+
+    @app.post("/studies",status_code=202)
+    def submit(req:dict):
+        return jobs.submit(req["bps"])
+
+    @app.get("/studies/{uid}")
+    def detail(uid:str):
+        return jobs.get(uid,details=True)
+
+    @app.post("/studies/{uid}/cancel")
+    def cancel(uid:str,req:dict):
+        if type(req["attempt"])!=int:
+            raise ValueError("请指定任务轮次")
+        return jobs.cancel(uid,req["attempt"])
+
+    @app.get("/studies/{uid}/events")
+    async def events(uid:str):
+        first=await asyncio.to_thread(jobs.get,uid)
+        async def stream():
+            last=None
+            current=first
+            while True:
+                if current!=last:
+                    yield "data: "+json.dumps(current)+"\n\n"
+                if current["state"] not in ("queued","running"):
+                    return
+                last=current
+                await asyncio.sleep(.2)
+                current=await asyncio.to_thread(jobs.get,uid)
+        return StreamingResponse(stream(),media_type="text/event-stream")
+
+    return app
 
 
 if __name__=="__main__":
-    plans=planner.Planner(chat,planner.connect() if "--cache" in sys.argv else None)
+    import uvicorn
     cfg=ROOT/".local-path"
     demo="--demo" in sys.argv or not cfg.exists()
     stocks=load(generate(ROOT/".demo"/"sample.db") if demo else Path(cfg.read_text("utf-8-sig").strip()))
-    dataset=experiment.digest(stocks)
     log=ROOT/(".demo-runs.sqlite" if demo else ".runs.sqlite")
-    dates=[d for s in stocks.values() for d in s["prices"]]
-    meta=dict(names={k:v["name"] for k,v in stocks.items()},start=min(dates),end=max(dates),size=len(dates),demo=demo)
-    with ThreadingHTTPServer(("127.0.0.1",8770),Handler) as server:
-        print("http://127.0.0.1:8770/",flush=True)
-        server.serve_forever()
+    uvicorn.run(create_app(stocks,log,demo,"--cache" in sys.argv),host="127.0.0.1",port=8770)
