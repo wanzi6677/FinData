@@ -30,7 +30,7 @@ const $=id=>document.getElementById(id),pct=x=>(x*100).toFixed(2)+'%',fields=['m
 let meta,records=[],current,seq=0
 async function post(path,body){
  const res=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
- const data=await res.json();if(!res.ok)throw Error(data.error||'请求失败');return data
+ const data=await res.json();if(!res.ok)throw Error(data.error||'请求失败');return {data,source:res.headers.get('X-Plan-Source')}
 }
 function clearResult(){seq++;$('results').hidden=true;$('msg').textContent=''}
 function fill(plan){fields.forEach(k=>$(k).value=plan[k])}
@@ -41,11 +41,13 @@ async function task(path,body){
  clearResult();const ticket=seq
  $('msg').textContent=path==='plan'?'本地模型正在生成计划…':'正在读取实验…'
  try{
- const data=await post(path,body)
+ const started=performance.now()
+ const {data,source}=await post(path,body)
  if(ticket!==seq)return
  if(path==='plan'){
  if(![...$('count').options].some(o=>+o.value===data.count))throw Error('入选数量超过股票池范围')
- fill(data);$('msg').textContent='已生成候选参数，请确认与问题一致后点击运行。';return
+ const label={hit:'Redis 命中',miss:'模型推理 · 已缓存',joined:'复用并发请求',bypass:'Redis 不可用 · 已直接推理',disabled:'直接推理'}[source]
+ fill(data);$('msg').textContent=label+' · '+Math.round(performance.now()-started)+' ms　请确认参数后运行。';return
  }
  current=data
  const r=data.result,w=r.rounds,last=w.at(-1)

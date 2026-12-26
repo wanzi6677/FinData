@@ -26,14 +26,22 @@ def validate(plan):
     return plan
 
 
-def parse(q,chat):
+def check_question(q):
     if not isinstance(q,str) or not 1<=len(q.strip())<=200:
         raise ValueError("请输入 1 至 200 字的研究需求")
     if any(w in q for w in ("预测","建议","明天","实时","财报","公告","市盈率","利润","估值","收益最低","波动最大","跌幅最大")):
         raise ValueError("仅支持历史涨幅最高、波动最低、回撤最小三种规则")
+
+
+def parse(q,chat):
+    check_question(q)
     reply=chat([dict(role="system",content=PROMPT),dict(role="user",content=q)],
         response_format={"type":"json_schema","json_schema":{"name":"screen","strict":True,"schema":SCHEMA}})
-    plan=validate(json.loads(reply["content"].split("</think>")[-1].strip()))
+    return check_plan(q,json.loads(reply["content"].split("</think>")[-1].strip()))
+
+
+def check_plan(q,plan):
+    validate(plan)
     numbers=Counter(int(v) for v in re.findall(r"\d+",q))
     expected=Counter(plan[k] for k in ("lookback","hold","count"))
     if numbers-expected:

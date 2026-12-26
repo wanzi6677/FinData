@@ -54,3 +54,19 @@ Python 3.11+，无第三方依赖。运行 python research.py 或双击 start.cm
 - 排行按每只股票自己的记录计算。对比图按共同日期从 1 起算。缺口按股票池日期并集检查，不是交易所权威日历。两只股票日期不完全一致时，图中共同区间收益与卡片全区间收益可能不同。
 - 策略窗口从所选日期开始累积，持仓为零或一。费率每次切换仓位收取一次，期末不强平。未模拟涨跌停、资金规模、分红再投资和实际成交约束。
 - 用 2023—2024 年选择一个固定窗口，再单独观察 2025 年，不要根据后段成绩反复选参数。固定样本、复权和缺失日期都可能影响结果。
+## 可选的 Redis 计划缓存
+
+本机 Python 负责 HTTP 服务和模型调用，Docker Compose 仅负责 Redis。继续使用普通的 python research.py 可完全关闭缓存。在 PowerShell 中执行以下命令启用。
+
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-cache.txt
+docker compose up -d --wait cache
+.\.venv\Scripts\python.exe research.py --cache
+~~~
+
+已有虚拟环境后，Windows 也可用 start.cmd 启动 Python 服务。Redis 仅映射到 127.0.0.1:16379，关闭持久化，内存上限 32 MB，按 LRU 淘汰。docker compose stop cache 可单独停用缓存。若没有运行本地模型，可在滚动实验室手动设置参数。
+
+- /plan 以模型别名、系统提示、参数约束和问题的摘要为键，缓存通过校验的参数 600 秒。若更换同名模型，请更改 planner.py 的键版本或等待过期。缓存读取会重新校验。模型错误不写入缓存，Redis 失败时回退直接推理。行情、问题原文和回测记录都不进入 Redis。
+- 同一 Python 进程内，每个键只允许一个正在执行的解析任务，其他相同请求等待该任务完成。不同键不共用推理结果。响应头 X-Plan-Source 标识 hit、miss、joined、bypass 或 disabled。
+- python -m unittest check_cache check_walk check_research 共 19 组测试。服务和模型就绪后，另开终端执行 python bench_plan.py，观察 6 次并发请求及 3 次后续请求的结果来源与端到端毫秒数。已有缓存时第一批也会直接命中，脚本不会清空缓存。小样本耗时仅用于本机复查。

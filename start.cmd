@@ -1,4 +1,8 @@
 @echo off
 cd /d "%~dp0"
-python research.py
+if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" research.py --cache
+) else (
+  python research.py
+)
 if errorlevel 1 pause

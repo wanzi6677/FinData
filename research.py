@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import stdev, correlation
 from sample import generate
 import experiment
+import planner
 
 ROOT = Path(__file__).resolve().parent
 TOOLS = {
@@ -92,7 +93,7 @@ def local_plan(question):
 
 
 def chat(messages,**options):
-    body=json.dumps(dict(model="querylab-agent",temperature=0,max_tokens=400,messages=messages,**options))
+    body=json.dumps(dict(model=planner.MODEL,temperature=0,max_tokens=400,messages=messages,**options))
     with closing(HTTPConnection("127.0.0.1",1234,timeout=18)) as c:
         c.request("POST","/v1/chat/completions",body,{"Content-Type":"application/json"})
         r=c.getresponse()
@@ -121,13 +122,15 @@ def route(q,planner=local_plan):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self,value,status=200):
+    def send(self,value,status=200,source=None):
         html=isinstance(value,bytes)
         data=value if html else json.dumps(value,allow_nan=False).encode()
         self.send_response(status)
         self.send_header("Content-Type",("text/html" if html else "application/json")+"; charset=utf-8")
         self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store")
+        if source:
+            self.send_header("X-Plan-Source",source)
         self.end_headers()
         self.wfile.write(data)
 
@@ -154,7 +157,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(req,dict):
                 raise ValueError("请求需要 JSON 对象")
             if self.path=="/plan":
-                self.send(experiment.parse(req["q"],chat))
+                plan,source=plans.resolve(req["q"])
+                self.send(plan,source=source)
             elif self.path=="/run":
                 result=experiment.run(stocks,req["plan"],req["bps"])
                 result.update(dataset=dataset,demo=demo)
@@ -176,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__=="__main__":
+    plans=planner.Planner(chat,planner.connect() if "--cache" in sys.argv else None)
     cfg=ROOT/".local-path"
     demo="--demo" in sys.argv or not cfg.exists()
     stocks=load(generate(ROOT/".demo"/"sample.db") if demo else Path(cfg.read_text("utf-8-sig").strip()))
