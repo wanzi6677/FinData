@@ -1,0 +1,143 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinAgent · 行情研究</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f6;color:#182f38;font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header,nav,.row,.tabs,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#102e36;color:white;padding:15px 4%}header b{font-size:21px;letter-spacing:-.6px}header i{display:block;width:27px;height:26px;background:#5dd8bc;clip-path:polygon(0 100%,0 60%,24% 60%,24% 100%,38% 100%,38% 30%,62% 30%,62% 100%,76% 100%,76% 0,100% 0,100% 100%)}header span{color:#bed2d5}nav{margin-left:auto}
+main{width:92%;max-width:1510px;margin:25px auto}h1,h2,p{margin:0}h1{font-size:27px;letter-spacing:-.6px}h2{font-size:16px}small,.muted,label{color:#627681;font-size:12px}.row{justify-content:space-between}
+button,input,select{font:inherit;color:inherit;border:1px solid #d7dfe1;background:white;border-radius:7px;padding:7px 11px;cursor:pointer}input,select{font-size:14px;display:block;margin-top:4px;width:100%;height:39px}button:hover,button.on{background:#ddf4ee;color:#056656;border-color:#a3d7cc}button:disabled{opacity:.5}.primary{background:#067662;color:white;border-color:transparent}header button{background:#25454e;color:white;border-color:#446069;font-size:13px}
+.filters{align-items:end;margin:16px 0}.filters label{flex:auto}.grid{display:grid;grid-template-columns:minmax(0,1.95fr) minmax(325px,1fr);gap:16px}section,aside{background:white;border:1px solid #dde4e7;border-radius:13px;padding:20px 23px}aside{border-top:3px solid #138978}#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:18px 0}#stats div+div{border-left:1px solid #e6ebed;padding-left:13px}#stats b{display:block;font-size:21px}#stats span{font-weight:600}.a{color:#007d69}.b{color:#525fc1}.tabs{gap:3px}.tabs button,aside button{padding:5px 9px;font-size:12px}svg{display:block;width:100%;touch-action:pan-y}#hover{min-height:24px;font-size:13px}.box{background:#eff7f5;border-radius:9px;padding:15px;margin:13px 0;line-height:1.85}#answer{font-size:15px;margin-bottom:9px}summary{cursor:pointer;color:#166c60;font-size:13px}#ask{display:flex;margin:12px 0;gap:6px}#ask input{margin:0;min-width:0}#ask button{white-space:nowrap}#trace{margin-top:10px}#checks{background:#fff8e8;border:1px solid #efdfbf;color:#78521d;padding:10px 16px;border-radius:9px;margin-top:14px;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px;text-align:right;white-space:nowrap}td,th{padding:8px;border-bottom:1px solid #ecf0f1}th{color:#60737f;font-weight:500}td:first-child,th:first-child{text-align:left}.scroll{overflow:auto;max-height:340px}#monthly{margin:15px 0}#error{color:#ad4229}#recent{max-width:230px;width:auto;margin:0}footer{font-size:12px;color:#566c76}
+@media(max-width:980px){.grid{display:block}aside{margin-top:12px}#stats{grid-template-columns:1fr 1fr}section,aside{padding:14px}nav{margin:0}h1{font-size:22px}}
+@media print{nav,.filters,.tabs,#ask,#recent,button,#hover{display:none}body{background:white}header{color:black}main{width:100%}.grid{display:block}aside,section{break-inside:avoid}.scroll{max-height:none}#monthly{break-before:page;break-inside:auto}td{padding:3px}svg{max-height:240px}}
+</style>
+<header><i></i><b>FinAgent</b><span> /　历史行情研究</span><nav><button id="csv">导出明细 CSV</button><button onclick="print()">打印研究报告</button></nav></header>
+<main><div class="row"><div><small id="source"></small><h1 id="title">双标的研究</h1></div><select id="recent" aria-label="最近研究"></select></div>
+<form class="filters" id="filters"><label class="a">●　标的 A<select id="a"></select></label><button type="button" id="swap" title="交换标的">⇄</button><label class="b">●　标的 B<select id="b"></select></label><label>起始日期<input required type="date" id="start"></label><label>截止日期<input required type="date" id="end"></label><button type="button" id="full">全部区间</button><button class="primary">运行分析</button></form>
+<p id="error" role="alert"></p><article hidden id="report"><div class="grid"><section>
+<div class="row"><h2>相对表现</h2><div class="tabs"><button id="net" class="on">起点 100</button><button id="dd">回撤走势</button></div></div>
+<div id="stats"></div><div id="hover"></div><svg id="plot" viewBox="0 0 740 260"></svg><small id="sample"></small></section>
+<aside><div class="row"><h2>✧　研究助手</h2><small>本地工具调用</small></div>
+<p class="muted">仅分析当前两只股票与区间，每次选择一项指标。</p>
+<form id="ask"><input id="q" required maxlength="300" placeholder="例如，最大回撤后恢复了吗？"><button class="primary">提问 ↗</button></form>
+<div class="tabs" id="chips"></div><div class="box" aria-live="polite"><b id="topic"></b><p id="answer"></p><details open><summary>核查依据</summary><div id="proof"></div></details></div><div class="muted" id="trace"></div></aside></div>
+<div id="checks"></div>
+<section id="monthly"><div class="row"><h2>月度差异</h2><small>以上一月末为基准，首尾月按实际区间计算</small></div><div class="scroll"><table><thead><tr><th>月份</th><th>基准日 → 月末</th><th class="a" id="first"></th><th class="b" id="second"></th><th>A − B（百分点）</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<footer>数据表 prices.close · 按共同交易日收盘价计算，复权口径未核实，未另计股息、交易费用。波动率按相邻收益样本标准差 × √252 估算。仅供历史研究。</footer></article></main>
+<script>
+const $=id=>document.getElementById(id), pct=x=>x==null?'—':(100*x).toFixed(2)+'%', gap=x=>(100*x).toFixed(2)+' 个百分点'
+let meta,r,names,active,version=0,lines,historyList=[]
+async function api(path,body){
+ const res=await fetch('/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ const data=await res.json()
+ if(!res.ok)throw Error(data.error||'请求失败')
+ return data
+}
+function save(){
+ historyList=[active,...historyList.filter(v=>JSON.stringify(v)!==JSON.stringify(active))].slice(0,8)
+ try{localStorage.setItem('finagent'+meta.demo,JSON.stringify(historyList))}catch{}
+ $('recent').replaceChildren(new Option('最近研究 ▾',''),...historyList.map((v,i)=>new Option(meta.names[v.a]+' / '+meta.names[v.b]+' · '+v.start+' 至 '+v.end,i)))
+}
+function select(v){for(const k of ['a','b','start','end'])$(k).value=v[k];run()}
+function invalidate(){version++;$('report').hidden=true;$('error').textContent='';$('csv').disabled=true}
+async function run(){
+ invalidate()
+ const id=version,params=Object.fromEntries(['a','b','start','end'].map(k=>[k,$(k).value]))
+ try{
+ const data=await api('compare',params)
+ if(id!==version)return
+ r=data;active=params;names=[meta.names[params.a],meta.names[params.b]]
+ $('title').textContent=names.join('  /  ')
+ $('first').textContent=names[0];$('second').textContent=names[1]
+ $('stats').innerHTML=['区间涨跌','最大回撤','年化波动','收益相关性'].map((t,i)=>{
+ const v=[r.returns,r.risks.map(x=>x.loss),r.vol][i]
+ return '<div><small>'+t+'</small>'+(v?'<b class="a">'+pct(v[0])+'</b><span class="b">'+pct(v[1])+'</span>':'<b>'+(r.corr?.toFixed(3)??'—')+'</b><small>共同区间</small>')+'</div>'
+ }).join('')
+ $('sample').textContent=r.days[0]+' 至 '+r.days.at(-1)+'　·　'+r.days.length+' 个共同交易日　·　仅 A / 仅 B 有记录的日期各排除 '+r.excluded.map(v=>v.length).join(' / ')+' 天'
+ $('rows').innerHTML=r.months.slice().reverse().map(m=>'<tr><td>'+m.end.slice(0,7)+'</td><td>'+m.start+' → '+m.end+'</td><td>'+pct(m.ret[0])+'</td><td>'+pct(m.ret[1])+'</td><td class="'+(m.ret[0]>=m.ret[1]?'a':'b')+'">'+((m.ret[0]-m.ret[1])*100).toFixed(2)+'</td></tr>').join('')
+ $('checks').hidden=!r.flagged.length
+ $('checks').innerHTML='<details><summary>价格跳变检查 · '+r.flagged.length+' 段变动达到 20%，请核查除权或缺失记录。展开查看敏感性分析</summary>'+r.flagged.map(i=>r.days[i]+' → '+r.days[i+1]+'　'+r.series.map(s=>s[i]+' → '+s[i+1]+' ('+pct(s[i+1]/s[i]-1)+')').join('　/　')).join('<br>')+'<br>两边同时将这些区间收益置零后，复合涨跌分别为 '+r.sensitivity.map(pct).join(' / ')+'。仅用于敏感性检验，不代表复权收益。</details>'
+ $('report').hidden=false;$('csv').disabled=false;$('q').value='';save();answer('returns','默认分析')
+ }catch(e){if(id===version)$('error').textContent=e.message}
+}
+function chart(dd){
+ $('dd').classList.toggle('on',dd);$('net').classList.toggle('on',!dd)
+ lines=r.series.map(s=>{let peak=0;return s.map(v=>{peak=Math.max(peak,v);return dd?100*(v/peak-1):100*v/s[0]})})
+ const min=Math.min(...lines.flat()),max=Math.max(...lines.flat()),range=max-min||1
+ const x=i=>55+655*i/(r.days.length-1),y=v=>220-(v-min)*200/range
+ let svg=''
+ for(let i=0;i<=4;i++){
+ const v=min+range*i/4,j=Math.round((r.days.length-1)*i/4)
+ svg+='<path stroke="#e4ebee" d="M55 '+y(v)+'H710"/><text x="2" y="'+(y(v)+4)+'">'+v.toFixed(1)+(dd?'%':'')+'</text>'
+ if(i<=r.days.length-1){
+ const idx=r.days.length<5?i:j
+ svg+='<text text-anchor="middle" x="'+x(idx)+'" y="249">'+r.days[idx].slice(0,7)+'</text>'}
+ }
+ lines.forEach((s,k)=>svg+='<polyline fill="none" stroke="'+['#008770','#5967ca'][k]+'" stroke-width="2" points="'+s.map((v,i)=>x(i)+','+y(v)).join(' ')+'"/>')
+ $('plot').innerHTML='<g fill="#647784" font-size="12">'+svg+'</g><path id="cursor" stroke="#81939b" stroke-dasharray="4 3"/>'
+ function show(i){
+ $('cursor').setAttribute('d','M'+x(i)+' 16V220')
+ $('hover').replaceChildren(r.days[i],...lines.map((s,k)=>{let el=document.createElement('b');el.className=k?'b':'a';el.textContent='　● '+names[k]+' '+s[i].toFixed(2)+(dd?'%':'');return el}))
+ }
+ $('plot').onpointermove=e=>{const p=$('plot').getBoundingClientRect();show(Math.round(Math.max(0,Math.min(1,((e.clientX-p.left)*740/p.width-55)/655))*(r.days.length-1)))}
+ show(r.days.length-1)
+}
+function answer(tool,via,q=''){
+ chart(tool==='risk')
+ let text,proof
+ const pair=f=>names.map((n,k)=>n+' '+f(k)).join('，')
+ switch(tool){
+ case 'returns':
+ text=pair(k=>pct(r.returns[k]))+'。A − B 为 '+gap(r.returns[0]-r.returns[1])+'。'
+ proof='末价 ÷ 首价 − 1。'+pair(k=>r.series[k][0]+' → '+r.series[k].at(-1))
+ break
+ case 'risk':
+ text=pair(k=>{const v=r.risks[k];return v.loss?'最大回撤 '+pct(v.loss)+'，'+(v.recovery?v.recovery+' 恢复':'截至期末未恢复'):'未发生回撤'})
+ proof=pair(k=>{const v=r.risks[k];return [v.peak,v.bottom].map(d=>d+' ('+r.series[k][r.days.indexOf(d)]+')').join(' → ')})
+ break
+ case 'volatility':
+ text=pair(k=>'年化波动 '+pct(r.vol[k]))+'。相关系数 '+(r.corr?.toFixed(4)??'不可计算')
+ proof=(r.days.length-1)+' 对相邻简单收益，采用 Pearson 相关。样本不足或任一方为常数时不计算相关性。'
+ break
+ case 'monthly':{
+ const delta=m=>Math.abs(m.ret[0]-m.ret[1]),m=r.months.reduce((a,b)=>delta(a)>=delta(b)?a:b)
+ text=m.end.slice(0,7)+' 的绝对差最大，相差 '+gap(delta(m))+'。'
+ proof=m.start+' → '+m.end+'，'+pair(k=>pct(m.ret[k]))
+ break}
+ case 'rolling':
+ text=r.windows?names[0]+' 在 '+pct(r.wins/r.windows)+' 的滚动窗口内跑赢 '+names[1]:'至少需要 61 个共同收盘价，请扩大区间。'
+ proof='每隔一个共同交易日移动一次，比较 60 期涨跌。严格领先 '+r.wins+' / '+r.windows+'，窗口重叠，不能当作未来概率。'
+ break
+ default:text='当前无法用行情回答。';proof='可查涨跌、回撤、波动、月份与滚动胜率。归因还需要公告、财报或事件证据。'
+ }
+ $('topic').textContent=q;$('answer').textContent=text;$('proof').textContent=proof
+ $('trace').textContent=via+' → '+tool+' · '+active.a+' / '+active.b
+}
+$('ask').onsubmit=async e=>{
+ e.preventDefault()
+ const q=$('q').value,id=++version
+ $('trace').textContent='正在选择分析工具…'
+ try{const t=await api('ask',{q});if(id===version)answer(t.name,t.via+' '+t.seconds+'s',q)}
+ catch(err){if(id===version)$('trace').textContent=err.message}
+}
+for(const q of ['比较涨幅','最大回撤','波动与相关性','哪个月差距最大','滚动60期胜率']){
+ const b=document.createElement('button');b.textContent=q;b.onclick=()=>{$('q').value=q;$('ask').requestSubmit()};$('chips').append(b)
+}
+$('csv').onclick=()=>{
+ const rows=[['date',active.a,active.b,'flagged_interval_end'],...r.days.map((d,i)=>[d,r.series[0][i],r.series[1][i],Number(r.flagged.includes(i-1))])]
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.map(v=>v.join(',')).join('\r\n')],{type:'text/csv'}));a.download='FinAgent-'+active.start+'-'+active.end+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$('dd').onclick=()=>chart(true);$('net').onclick=()=>chart(false)
+$('filters').oninput=invalidate
+$('filters').onsubmit=e=>{e.preventDefault();run()}
+$('full').onclick=()=>{$('start').value=meta.start;$('end').value=meta.end;run()}
+$('swap').onclick=()=>{[$('a').value,$('b').value]=[$('b').value,$('a').value];run()}
+$('recent').onchange=e=>{if(e.target.value)select(historyList[e.target.value])}
+api('universe').then(m=>{
+ meta=m
+ try{historyList=JSON.parse(localStorage.getItem('finagent'+m.demo))||[]}catch{}
+ const codes=Object.keys(m.names)
+ $('source').textContent=(m.demo?'合成演示数据':'本地历史行情')+'　/　'+codes.length+' 只股票　/　'+m.size.toLocaleString()+' 条记录'
+ for(const id of ['a','b'])for(const code of codes)$(id).add(new Option(m.names[code]+' · '+code,code))
+ const real=codes.includes('sz300750')&&codes.includes('sz002594')
+ select({a:real?'sz300750':codes[0],b:real?'sz002594':codes[1],start:m.start,end:m.end})
+}).catch(e=>$('error').textContent=e.message)
+</script></html>
