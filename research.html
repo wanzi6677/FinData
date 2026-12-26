@@ -9,7 +9,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;text-align:right;white-
 @media(max-width:980px){.grid{display:block}aside{margin-top:12px}#stats{grid-template-columns:1fr 1fr}section,aside{padding:14px}nav{margin:0}h1{font-size:22px}}
 @media print{nav,.filters,.tabs,#ask,#recent,button,#hover{display:none}body{background:white}header{color:black}main{width:100%}.grid{display:block}aside,section{break-inside:avoid}.scroll{max-height:none}#monthly{break-before:page;break-inside:auto}td{padding:3px}svg{max-height:240px}}
 </style>
-<header><i></i><b>FinAgent</b><span> /　历史行情研究</span><nav><button id="csv">导出明细 CSV</button><button onclick="print()">打印研究报告</button></nav></header>
+<header><i></i><b>FinAgent</b><span> /　历史行情研究</span><nav><a style="color:#7ce3cf" href="/lab">滚动实验室 ↗</a><button id="csv">导出明细 CSV</button><button onclick="print()">打印研究报告</button></nav></header>
 <main><div class="row"><div><small id="source"></small><h1 id="title">双标的研究</h1></div><select id="recent" aria-label="最近研究"></select></div>
 <form class="filters" id="filters"><label class="a">●　标的 A<select id="a"></select></label><button type="button" id="swap" title="交换标的">⇄</button><label class="b">●　标的 B<select id="b"></select></label><label>起始日期<input required type="date" id="start"></label><label>截止日期<input required type="date" id="end"></label><button type="button" id="full">全部区间</button><button class="primary">运行分析</button></form>
 <p id="error" role="alert"></p><article hidden id="report"><div class="grid"><section>

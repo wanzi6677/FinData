@@ -1,0 +1,98 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinAgent · 滚动实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#19363f;background:#f3f6f6;font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}header,nav,.row,.metrics{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{background:#102e36;color:white;padding:15px 5%}header strong{font-size:21px}a{color:#80dbca;text-decoration:none}main{max-width:1360px;width:92%;margin:24px auto}.row,header{justify-content:space-between}section,aside{background:white;border:1px solid #dfe6e7;border-radius:13px;padding:19px 22px;margin-bottom:14px}h1,h2,p{margin:0}h1{font-size:25px}h2{font-size:16px}small,label,.note{font-size:12px;color:#607680}input,button,select{padding:9px;border-radius:6px;background:white;border:1px solid #ccd9dc;font:inherit;color:inherit;max-width:100%}input,select{width:100%;display:block;font-size:14px}button,select,summary{cursor:pointer}button:hover{border-color:#047e6c}button:disabled{opacity:.5}.action{background:#007660;color:white}form{display:flex;gap:8px;margin:14px 0;align-items:end;flex-wrap:wrap}label{flex:1;min-width:120px}#q{flex:1;min-width:235px}.grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}.metrics{justify-content:space-between;margin:13px 0}.metrics b{display:block;font-size:23px}svg{width:100%;display:block}.scroll{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:13px}th,td{padding:8px;border-bottom:1px solid #e8eeee}th:first-child,td:first-child{text-align:left}th{position:sticky;top:0;background:#f5f8f8;font-weight:500}tr.chosen{background:#e5f5ef}#windows tr{cursor:pointer}#windows tr:hover{background:#edf4fa}#msg{color:#865916}#log{width:auto;max-width:260px}.green{color:#007765}.blue{color:#5658c3}#why{background:#eff7f5;padding:12px;border-radius:8px;margin:10px 0}#scope{margin-bottom:14px}
+@media(max-width:930px){.grid{display:block}section,aside{padding:13px}}
+</style>
+<header><nav><strong>FinAgent</strong> /　滚动实验室</nav><a href="/">双标的研究 →</a></header>
+<main><div class="row"><h1>一条规则，逐期验证</h1><select id="log" aria-label="历史实验"></select></div>
+<div class="note" id="scope"></div>
+<section><h2>01　制定研究计划</h2>
+<form id="prompt"><input id="q" required maxlength="200" value="过去60期涨幅最高的3只，每20期调仓"><button>让本地模型解析</button></form>
+<div class="note">模型仅提取以下四项参数。请核对后运行，成本单独设置。支持 20 / 60 / 120 期回看，20 / 60 期持有。</div>
+<form id="config">
+<label>排序指标<select id="metric"><option value="momentum">区间涨幅最高</option><option value="low_vol">年化波动最低</option><option value="low_drawdown">最大回撤最小</option></select></label>
+<label>回看期数<select id="lookback"><option>20</option><option selected>60</option><option>120</option></select></label>
+<label>目标持有期<select id="hold"><option>20</option><option>60</option></select></label>
+<label>入选数量<select id="count"></select></label>
+<label>单边成本（基点）<input type="number" min="0" max="100" required id="bps" value="5"></label><button class="action">运行滚动验证 →</button></form>
+<p id="msg" role="status"></p></section>
+<article id="results" hidden>
+<div class="grid"><section><div class="row"><h2>02　样本外分段表现</h2><small id="period"></small></div><div id="metrics" class="metrics"></div><svg viewBox="0 0 650 206" id="plot"></svg>
+<p class="note">信号日收盘后锁定排名，最早下一交易日收盘成交。新旧组合任一方缺价，整体延后。每期全卖全买，策略和基准均扣双边成本。</p>
+</section><aside><div class="row"><h2>03　逐期核查</h2><small>点击任一行查看来源 ↓</small></div>
+<div class="scroll"><table><thead><tr><th>建仓日</th><th>策略</th><th>等权池</th><th>退出延期</th></tr></thead><tbody id="windows"></tbody></table></div></aside></div>
+<section><div class="row"><h2>04　排名与成交证据</h2><button id="export">下载实验 JSON</button></div><p id="why"></p>
+<div class="scroll"><table><thead><tr><th>排名 · 股票</th><th>信号指标</th><th>买入价</th><th>卖出价</th><th>毛收益</th><th>策略权重</th></tr></thead><tbody id="evidence"></tbody></table></div>
+<p class="note" id="stamp"></p></section></article>
+<p class="note">历史模拟使用固定股票池，存在存活偏差。每个窗口只纳入回看期数据完整的标的。未验证复权、涨跌停成交及真实流动性。未走完的末期不计入结果。多次调参会使验证结果偏乐观。</p></main>
+<script>
+const $=id=>document.getElementById(id),pct=x=>(x*100).toFixed(2)+'%',fields=['metric','lookback','hold','count']
+let meta,records=[],current,seq=0
+async function post(path,body){
+ const res=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const data=await res.json();if(!res.ok)throw Error(data.error||'请求失败');return data
+}
+function clearResult(){seq++;$('results').hidden=true;$('msg').textContent=''}
+function fill(plan){fields.forEach(k=>$(k).value=plan[k])}
+function historyMenu(){
+ $('log').replaceChildren(new Option('重放已归档实验',''),...records.map(v=>new Option(v.label,v.id)))
+}
+async function task(path,body){
+ clearResult();const ticket=seq
+ $('msg').textContent=path==='plan'?'本地模型正在生成计划…':'正在读取实验…'
+ try{
+ const data=await post(path,body)
+ if(ticket!==seq)return
+ if(path==='plan'){
+ if(![...$('count').options].some(o=>+o.value===data.count))throw Error('入选数量超过股票池范围')
+ fill(data);$('msg').textContent='已生成候选参数，请确认与问题一致后点击运行。';return
+ }
+ current=data
+ const r=data.result,w=r.rounds,last=w.at(-1)
+ fill(r.plan);$('bps').value=r.bps
+ const label=$('metric').selectedOptions[0].text+' · '+r.plan.lookback+'/'+r.plan.hold+' · '+r.plan.count+'只 · '+r.bps+'bp · '+data.id.slice(0,6)
+ records=[{id:data.id,label},...records.filter(v=>v.id!==data.id)].slice(0,20)
+ try{localStorage.setItem('runs'+meta.demo,JSON.stringify(records))}catch{}
+ historyMenu()
+ $('msg').textContent=(path==='run'?'实验已归档':'已读取历史快照')+'　'+label
+ $('period').textContent=w[0].entry+' — '+last.exit
+ $('metrics').innerHTML=['策略累计','等权池累计','领先期数','延迟退出'].map((t,i)=>'<div><small>'+t+'</small><b class="'+(['green','blue','',''][i])+'">'+[pct(last.nav-1),pct(last.base-1),r.wins+' / '+w.length,w.filter(v=>v.exitDelay).length+' 期'][i]+'</b></div>').join('')
+ const values=['nav','base'].map(k=>[1,...w.map(v=>v[k])]),lo=Math.min(...values.flat()),hi=Math.max(...values.flat()),y=v=>175-154*(v-lo)/(hi-lo||1)
+ let chart=''
+ for(let i=0;i<5;i++){const v=lo+i*(hi-lo)/4;chart+='<text x="0" y="'+(y(v)+4)+'">'+v.toFixed(2)+'</text><path stroke="#dfeaed" d="M48 '+y(v)+'H640"/>'}
+ values.forEach((s,k)=>chart+='<polyline fill="none" stroke="'+['#007765','#5658c3'][k]+'" stroke-width="2.5" points="'+s.map((v,i)=>(48+592*i/w.length)+','+y(v)).join(' ')+'"/>')
+ $('plot').innerHTML='<g fill="#657985" font-size="12">'+chart+'<text x="48" y="199">起点 1　/　横轴按持有窗口等距排列</text></g>'
+ $('windows').innerHTML=w.map(v=>'<tr><td>'+v.entry+'</td><td>'+pct(v.a)+'</td><td>'+pct(v.b)+'</td><td>'+v.exitDelay+' 期</td></tr>').join('')
+ Array.from($('windows').rows).forEach((row,i)=>row.onclick=()=>detail(i))
+ $('stamp').textContent=r.version+'　/　数据指纹 '+r.dataset.slice(0,16)+'　/　实验编号 '+data.id.slice(0,16)
+ $('results').hidden=false;detail(0)
+ }catch(e){if(ticket===seq)$('msg').textContent=e.message}
+}
+function detail(i){
+ const r=current.result,w=r.rounds[i],k=r.plan.count
+ Array.from($('windows').rows).forEach((row,j)=>row.classList.toggle('chosen',j===i))
+ $('why').textContent='信号区间 '+w.start+' → '+w.signal+'　｜　成交 '+w.entry+' → '+w.exit+'　｜　入场延后 '+w.delay+' 期，退出延后 '+w.exitDelay+' 期　｜　入选 '+k+' / '+w.rows.length
+ $('evidence').replaceChildren()
+ w.rows.forEach((v,j)=>{
+ const tr=$('evidence').insertRow();if(j<k)tr.className='chosen'
+ for(const text of [(j+1)+'　'+(meta.names[v.code]||'')+' '+v.code,pct(v.score),v.buy,v.sell,pct(v.ret),j<k?pct(1/k):'—'])tr.insertCell().textContent=text
+ })
+}
+$('export').onclick=()=>{
+ const a=document.createElement('a');a.download='study-'+current.id.slice(0,12)+'.json'
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$('config').oninput=clearResult
+$('prompt').oninput=clearResult
+$('prompt').onsubmit=e=>{e.preventDefault();task('plan',{q:$('q').value})}
+$('config').onsubmit=e=>{e.preventDefault();task('run',{plan:Object.fromEntries(fields.map(k=>[k,k==='metric'?$(k).value:+$(k).value])),bps:+$('bps').value})}
+$('log').onchange=e=>{if(e.target.value)task('restore',{id:e.target.value})}
+fetch('/universe').then(r=>r.json()).then(m=>{
+ meta=m;const n=Object.keys(m.names).length
+ $('scope').textContent=(m.demo?'合成数据':'本地历史行情')+'　·　全池 '+n+' 只　·　'+m.start+' 至 '+m.end+'　·　独立于双标的页面'
+ for(const k of [1,2,3,5,10])if(k<n)$('count').add(new Option(k,k))
+ $('count').value=n>4?3:n>2?2:1; $('q').value='过去60期涨幅最高的'+$('count').value+'只，每20期调仓'
+ try{records=JSON.parse(localStorage.getItem('runs'+m.demo))||[]}catch{}
+ historyMenu();$('config').requestSubmit()
+}).catch(e=>$('msg').textContent=e.message)
+</script></html>

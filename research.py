@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from statistics import stdev, correlation
 from sample import generate
+import experiment
 
 ROOT = Path(__file__).resolve().parent
 TOOLS = {
@@ -81,20 +82,24 @@ def compare(stocks,a,b,start,end):
 def local_plan(question):
     tools=[dict(type="function",function=dict(name=k,description=v,
            parameters={"type":"object","properties":{},"additionalProperties":False})) for k,v in TOOLS.items()]
-    body=json.dumps(dict(model="querylab-agent",temperature=0,max_tokens=220,tools=tools,
-        messages=[dict(role="system",content="只选择一个最相关的分析工具，不回答问题，不要传参数。仅支持已选区间的两只股票。/no_think"),
-                  dict(role="user",content=question)]))
+    reply=chat([dict(role="system",content="只选择一个最相关的分析工具，不回答问题，不要传参数。仅支持已选区间的两只股票。/no_think"),
+                dict(role="user",content=question)],tools=tools)
+    calls=reply["tool_calls"]
+    fn=calls[0]["function"]
+    if len(calls)!=1 or fn["name"] not in TOOLS or json.loads(fn["arguments"])!={}:
+        raise ValueError("无效工具")
+    return fn["name"]
+
+
+def chat(messages,**options):
+    body=json.dumps(dict(model="querylab-agent",temperature=0,max_tokens=400,messages=messages,**options))
     with closing(HTTPConnection("127.0.0.1",1234,timeout=18)) as c:
         c.request("POST","/v1/chat/completions",body,{"Content-Type":"application/json"})
         r=c.getresponse()
         if r.status!=200:
             raise ValueError("本地模型不可用")
         reply=json.loads(r.read(100000))
-    calls=reply["choices"][0]["message"]["tool_calls"]
-    fn=calls[0]["function"]
-    if len(calls)!=1 or fn["name"] not in TOOLS or json.loads(fn["arguments"])!={}:
-        raise ValueError("无效工具")
-    return fn["name"]
+    return reply["choices"][0]["message"]
 
 
 def route(q,planner=local_plan):
@@ -131,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path=="/":
             self.send((ROOT/"research.html").read_bytes())
+        elif self.path=="/lab":
+            self.send((ROOT/"lab.html").read_bytes())
         elif self.path=="/universe":
             self.send(meta)
         else:
@@ -146,7 +153,15 @@ class Handler(BaseHTTPRequestHandler):
             req=json.loads(self.rfile.read(n))
             if not isinstance(req,dict):
                 raise ValueError("请求需要 JSON 对象")
-            if self.path=="/compare":
+            if self.path=="/plan":
+                self.send(experiment.parse(req["q"],chat))
+            elif self.path=="/run":
+                result=experiment.run(stocks,req["plan"],req["bps"])
+                result.update(dataset=dataset,demo=demo)
+                self.send(dict(id=experiment.archive(log,result),result=result))
+            elif self.path=="/restore":
+                self.send(dict(id=req["id"],result=experiment.restore(log,req["id"])))
+            elif self.path=="/compare":
                 self.send(compare(stocks,req["a"],req["b"],req["start"],req["end"]))
             elif self.path=="/ask":
                 tick=time.monotonic()
@@ -154,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(dict(name=name,via=via,seconds=round(time.monotonic()-tick,2)))
             else:
                 self.send_error(404)
+        except (OSError,HTTPException,IndexError,AttributeError,sqlite3.Error):
+            self.send({"error":"本机模型或归档服务不可用，请检查服务后重试"},503)
         except (TypeError,ValueError,KeyError) as exc:
             self.send({"error":str(exc)},400)
 
@@ -162,6 +179,8 @@ if __name__=="__main__":
     cfg=ROOT/".local-path"
     demo="--demo" in sys.argv or not cfg.exists()
     stocks=load(generate(ROOT/".demo"/"sample.db") if demo else Path(cfg.read_text("utf-8-sig").strip()))
+    dataset=experiment.digest(stocks)
+    log=ROOT/(".demo-runs.sqlite" if demo else ".runs.sqlite")
     dates=[d for s in stocks.values() for d in s["prices"]]
     meta=dict(names={k:v["name"] for k,v in stocks.items()},start=min(dates),end=max(dates),size=len(dates),demo=demo)
     with ThreadingHTTPServer(("127.0.0.1",8770),Handler) as server:
