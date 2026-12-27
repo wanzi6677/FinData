@@ -182,6 +182,32 @@ def create_app(stocks,log,demo=False,cache=False):
     def lab():
         return FileResponse(ROOT/"lab.html")
 
+    import reports
+
+    @app.get("/reports")
+    def report_page():
+        return FileResponse(ROOT/"reports.html")
+
+    @app.get("/reports/catalog")
+    def report_catalog():
+        return reports.catalog()
+
+    @app.get("/reports/pdf/{key}")
+    def report_pdf(key:str):
+        if key not in reports.REPORTS:
+            raise ValueError("未收录此报告")
+        pdf=reports.DATA/(key+".pdf")
+        if not pdf.is_file():
+            return JSONResponse({"error":"请先下载年报"},404)
+        return FileResponse(pdf,media_type="application/pdf")
+
+    @app.post("/reports/search")
+    def report_search(body:dict):
+        try:
+            return reports.ask(body["key"],body["q"],chat,body.get("generate",True))
+        except ImportError:
+            return JSONResponse({"error":"请安装 requirements-rag.txt 中的依赖"},503)
+
     @app.get("/universe")
     def universe():
         return meta

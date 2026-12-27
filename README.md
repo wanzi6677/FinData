@@ -1,4 +1,4 @@
-# FinAgent · 双标的历史行情研究
+# FinAgent · 财报问答与历史行情研究
 
 Python 3.11+，FastAPI 与 Uvicorn。在项目目录首次安装依赖。
 
@@ -9,6 +9,52 @@ python -m venv .venv
 ~~~
 
 也可在安装后双击 start.cmd，浏览器打开 http://127.0.0.1:8770/ 。默认使用四只虚构股票。若已配置 .local-path 则读取指定的 SQLite 文件，在虚拟环境中使用 python research.py --demo 可强制进入模拟模式。行情不会上传。服务只监听本机，Ctrl+C 停止。
+
+## 年报问答与证据核验
+
+在 Windows x64、CPython 3.14 上验证。单独使用行情和回测无需以下依赖。首次安装财报模块时运行下列命令，建库成功后启动服务。
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-rag.txt
+.\.venv\Scripts\python.exe reports.py --download
+.\.venv\Scripts\python.exe research.py
+~~~
+
+打开 [财报问答](http://127.0.0.1:8770/reports)，选择一份报告，依次试问“营收是多少？”和“主营业务有哪些？”。点击引用可直接跳到本地 PDF 页序。页面中的 BGE 排名指表格规则调整前的顺序。检索、重排和六类表格取数可离线使用。开放问题使用本机 127.0.0.1:1234 的 OpenAI 兼容接口，模型别名为 querylab-agent，需支持 JSON Schema。模型未启动、超时或格式异常时保留候选原文。关闭生成开关可单独检查检索效果。
+
+**数据与模型**
+
+- 来源为巨潮资讯网的年报全文，包括 [宁德时代 2023](https://static.cninfo.com.cn/finalpage/2024-03-16/1219313047.PDF)、[宁德时代 2024](https://static.cninfo.com.cn/finalpage/2025-03-15/1222806982.PDF)、[比亚迪 2023](https://static.cninfo.com.cn/finalpage/2024-03-27/1219412018.PDF) 和 [比亚迪 2024](https://static.cninfo.com.cn/finalpage/2025-03-25/1222881496.PDF)。四份报告独立于行情数据，不参与历史选股，避免将后续披露的信息用于回测。
+- 从 Hugging Face 下载 [BGE 中文向量模型](https://huggingface.co/Xenova/bge-small-zh-v1.5) 和 [BGE 重排模型](https://huggingface.co/Xenova/bge-reranker-base) 的量化 ONNX 文件与分词器。首次下载约 350 MB。文件保存在项目下的 `.rag/`，均不进入 Git。建库前按 reports.py 中的 SHA-256 校验，源文件改变时停止。已备齐文件可用 python reports.py 离线重建。重建完成后替换索引，避免与正在查询的服务同时重建。
+- 逐页提取文本，在句末或换行附近切分，每段最多 360 字符，相邻段重叠 72 字符，不拼接跨页表格。共 1,016 页、3,865 个片段。保留报告、PDF 页序及原文，存储归一化的 512 维 CLS 向量。
+
+**查询路径**
+
+1. 限定到所选年报，识别已收录的公司简称、六位代码与显式年份冲突。将“归母净利”等常用提法映射为完整科目。
+2. FTS5 按中文双字词组做 BM25 排序，sqlite-vec 按报告分区做余弦近邻检索，各取前 20 条。用 RRF 累加 1 / (60 + 名次)，按片段编号去重。
+3. 选融合前 12 条，另保留至多 3 条匹配完整指标行的候选。BGE Reranker 联合编码问题和片段，按分数重排。分数仅用于当前问题的排序。
+4. 简单年度取数优先匹配带原始单位的表格行，读取首列当年数。限定营业收入、归母净利润、经营现金流净额、研发人数、研发投入和前五名客户销售额。缺少单位时不直接报数。这是对上述四份年报的表格约定，新增年报须复核年份列和单位。
+5. 开放问题将前四条证据交给模型，只接受能定位到候选原文的连续摘录。模型编号错误时仅在唯一匹配的情况下改引，歧义或无依据时拒答。原文匹配仅验证出处，不能保证片段完整回答了问题。当前不支持 OCR、跨年合并或预测。
+
+**本机回归结果**
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-test.txt -r requirements-cache.txt
+.\.venv\Scripts\python.exe -m unittest check_cache check_research check_studies check_walk check_reports
+.\.venv\Scripts\python.exe eval_reports.py
+~~~
+
+每份报告使用相同的 10 个问题，参考页和取数值见 eval_reports.py。Hit@3 表示前三个片段至少一个来自标注页，MRR@3 为首个命中名次倒数的均值，未命中计 0。
+
+| 检索阶段 | Hit@1 | Hit@3 | MRR@3 |
+| --- | ---: | ---: | ---: |
+| BM25 | 30/40 | 32/40 | 0.7750 |
+| BGE 向量 | 16/40 | 23/40 | 0.4875 |
+| RRF 融合 | 26/40 | 30/40 | 0.6875 |
+| BGE 重排融合前 12 条 | 28/40 | 35/40 | 0.7750 |
+| 加入表格候选与科目、单位校验 | 38/40 | 39/40 | 0.9625 |
+
+24 条年度取数样例的首页证据、数值与原始单位均匹配。检索漏例为宁德时代 2023 年“控股股东情况如何？”，标注的章节起始页是第 101 页，首条检索结果是第 102 页的续表。固定集参与开发调试，未测试独立泛化能力。以上计数仅反映页码检索及指定表格样例，不代表开放问答准确率。
 
 ## 后台参数实验
 

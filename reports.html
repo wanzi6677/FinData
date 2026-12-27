@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FinAgent · 财报问答</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f5;color:#152e31;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+header{background:#103334;color:#deeeec}nav,main{width:min(1110px,92%);margin:auto}
+nav,.line,.meta,form,.examples{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+nav{padding:15px 0}nav strong{font-size:21px;letter-spacing:.2px;color:white}nav a{color:#b2ebe0}
+a{color:#007163;text-decoration:none}a:hover{text-decoration:underline}nav span,.push{margin-right:auto}
+main{padding:30px 0 55px}h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:1px}h2{font-size:18px}
+.small,small{color:#58716f;font-size:13px}.line{justify-content:space-between;gap:8px}.panel,article{background:white;border:1px solid #d3e1de;border-radius:12px;padding:20px 24px;margin-top:18px}
+form{gap:10px}input,button,select{font:inherit;color:inherit;border-radius:7px;border:1px solid #cadad7;padding:10px 13px;background:white}select,button{cursor:pointer}input:focus,button:focus,select:focus{outline:2px solid #45af99}
+#q{min-width:200px;flex:1}#go{background:#006e60;color:white;min-width:103px;font-weight:600;border-color:#006e60}#go:disabled{opacity:.6;cursor:wait}
+.examples{gap:9px;margin-top:14px}.examples button{font-size:13px;padding:4px 10px;background:#f1f7f6;border:0;color:#166354}.examples button:hover{background:#d7ede8}
+label{font-size:13px;cursor:pointer}label input{vertical-align:middle;accent-color:#007466}
+#status{margin:13px 0;color:#456563}#status:empty{display:none}
+#answer{border-left:4px solid #007b6c;background:#e6f5ef;padding:19px 23px;border-radius:6px;margin:20px 0 15px}
+#text{font-size:21px;margin:5px 0;font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap}
+.meta{font-size:13px;color:#486563;gap:6px 22px;margin:8px 0 22px;font-variant-numeric:tabular-nums}
+#list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+article{margin:0;padding:16px 19px}article.active{border:1px solid #118978}article p{white-space:pre-wrap;font-size:14px;line-height:1.75;overflow-wrap:anywhere;margin:10px 0}
+article strong{color:#006e60}mark{background:#fff1b0;color:inherit;font-weight:600}article small{display:block;border-top:1px solid #e4ece9;padding-top:8px}
+footer{color:#617876;margin-top:18px;font-size:13px}#source{font-size:14px}
+@media(max-width:720px){#list{grid-template-columns:1fr}nav{gap:10px}nav span{display:none}nav strong{margin-right:auto}#q,select{width:100%;flex:auto}#go{width:100%}.panel{padding:16px}main{padding-top:18px}.examples span{display:none}#text{font-size:18px}}
+</style>
+<header><nav><strong>FinAgent</strong><span> /　财报问答</span><a href="/">行情研究</a><a href="/lab">滚动实验室</a></nav></header>
+<main>
+<div class="line"><h1>年报检索与问答</h1><span id="summary" class="small">正在读取索引…</span></div>
+<section class="panel">
+<form><select aria-label="公司和年度" id="key"></select>
+<input id="q" aria-label="财报问题" maxlength="120" required value="研发投入是多少？" placeholder="输入一个问题，如归母净利润是多少？">
+<button id="go" disabled>查询年报</button></form>
+<div class="examples"><span class="small">试一试</span><button>营收是多少？</button><button>有多少研发人员？</button><button>研发投入占营业收入比例是多少？</button><button>主营业务有哪些？</button><button>控股股东情况如何？</button><span class="push"></span><label><input type="checkbox" checked id="gen">生成有出处的回答</label></div>
+</section>
+<p id="status" role="status"></p>
+<section id="result" hidden>
+<div id="answer"><div class="line"><strong id="mode"></strong><a id="source" target="_blank" rel="noopener"></a></div><p id="text"></p><small id="hint"></small></div>
+<div class="meta" id="meta"></div>
+<div class="line"><h2>原文证据</h2><a id="original" target="_blank" rel="noopener">巨潮资讯网原文 ↗</a></div>
+<div id="list"></div>
+</section>
+<footer>按单份年报检索，引用采用 PDF 页序。金额保留报告单位，未换算。模型摘录仅核对原文是否存在，请结合上下文核实。历史数据仅供研究。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const node=(type,s,cls)=>{const e=document.createElement(type);e.textContent=s;if(cls)e.className=cls;return e}
+const key=$('key'), q=$('q'), go=$('go'), form=document.querySelector('form')
+let docs=[]
+function display(data){
+ const {answer:a,hits,counts:c,key:k}=data,doc=docs.find(r=>r.key===k)
+ const link=h=>'/reports/pdf/'+k+'#page='+h.page
+ $('answer').hidden=!a
+ if(a){
+  $('mode').textContent=doc.name+' · '+doc.year+' 年报　'+({table:'表格取值',quote:'模型原文摘录',offline:'仅返回候选',abstain:'证据不足'})[a.mode]
+  $('text').textContent=a.text
+  const h=hits[a.evidence-1]
+  $('source').hidden=!h
+  if(h){$('source').href=link(h);$('source').textContent='证据 '+a.evidence+' · PDF 第 '+h.page+' 页 ↗'}
+  $('hint').textContent=a.mode==='table'?'匹配科目与单位，取当年列。可打开 PDF 核对表头及相邻年度。':data.question
+ }
+ $('original').href=doc.url
+ $('meta').replaceChildren(...['BM25 召回 '+c[0],'向量召回 '+c[1],'RRF 去重后 '+c[2],'BGE 重排 '+c[3],'检索 '+data.retrieval_ms+' ms','重排 '+data.rerank_ms+' ms'].map(s=>node('span',s)))
+ $('list').replaceChildren(...hits.map((h,i)=>{
+  const el=node('article','',a?.evidence===i+1?'active':''),head=node('div','','line'),ref=node('a','PDF 第 '+h.page+' 页 ↗')
+  ref.href=link(h);ref.target='_blank';ref.rel='noopener'
+  head.append(node('strong','证据 '+(i+1)+(a?.evidence===i+1?' · 已引用':'')),ref)
+  const r=h.ranks
+  const body=node('p',h.content)
+  if(a?.evidence===i+1){
+   const quote=h.value ? h.value.split(' ')[0] : a.text
+   const pos=h.content.indexOf(quote)
+   if(pos>=0)body.replaceChildren(h.content.slice(0,pos),node('mark',quote),h.content.slice(pos+quote.length))
+  }
+  el.append(head,body,node('small','排名　BM25 '+(r.bm25||'—')+'　向量 '+(r.vector||'—')+'　RRF '+r.rrf+'　BGE '+r.bge))
+  return el
+ }))
+ $('result').hidden=false
+}
+async function search(event){
+ event?.preventDefault()
+ if(go.disabled||!key.value)return
+ const controls=document.querySelectorAll('main input,select,button')
+ controls.forEach(c=>c.disabled=true)
+ $('result').hidden=true;$('status').textContent='正在检索并重排年报片段…'
+ try{
+  const r=await fetch('/reports/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:key.value,q:q.value,generate:$('gen').checked})})
+  const data=await r.json()
+  if(!r.ok)throw Error(data.error||'查询失败')
+  display(data);$('status').textContent=''
+ }catch(e){$('status').textContent=e.message}
+ finally{controls.forEach(c=>c.disabled=false)}
+}
+form.onsubmit=search
+key.onchange=()=>{$('result').hidden=true;$('status').textContent=''}
+q.oninput=key.onchange
+document.querySelectorAll('.examples button').forEach(b=>b.onclick=()=>{q.value=b.textContent;search()})
+fetch('/reports/catalog').then(r=>r.json()).then(d=>{
+ if(!d.length)throw Error('尚未建库，请在项目虚拟环境运行 python reports.py --download')
+ docs=d
+ docs.forEach(x=>key.add(new Option(x.name+' · '+x.year+' 年报',x.key)))
+ const sum=f=>docs.reduce((n,x)=>n+x[f],0).toLocaleString()
+ $('summary').textContent=docs.length+' 份年报　/　'+sum('pages')+' 页　/　'+sum('chunks')+' 个片段'
+ go.disabled=false;search()
+}).catch(e=>{$('summary').textContent='索引未就绪';$('status').textContent=e.message})
+</script>
+</html>
