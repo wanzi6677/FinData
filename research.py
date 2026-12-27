@@ -183,6 +183,15 @@ def create_app(stocks,log,demo=False,cache=False):
         return FileResponse(ROOT/"lab.html")
 
     import reports
+    import annual_agent
+
+    @app.get("/agent")
+    def agent_page():
+        return FileResponse(ROOT/"agent.html")
+
+    @app.post("/agent/run")
+    def agent_run(body:dict):
+        return annual_agent.run(body["q"],stocks,chat)
 
     @app.get("/reports")
     def report_page():
