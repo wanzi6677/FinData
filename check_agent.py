@@ -126,6 +126,33 @@ class Agent(unittest.TestCase):
             with self.assertRaises(ValueError):
                 a.run("比较两家2024年营收，补查"+tail,{},model)
 
+    @patch("annual_agent.fact")
+    def test_market_driven_lookup(self, fact):
+        fact.return_value = Decimal(100), {}
+        q = "两家2024年营收及披露后5个交易日行情，补查涨跌幅较高一方的研发人数"
+        stocks = {"sz"+c: dict(name=name, prices={f"2025-03-{26+i}":100-i*step for i in range(6)})
+                  for (c,name),step in zip(a.NAMES.items(), (1,2))}
+        model = Mock(side_effect=TimeoutError)
+        for metric, company in [("涨跌幅","宁德时代"), ("最大回撤","比亚迪")]:
+            data = a.run(q.replace("涨跌幅",metric),stocks,model)
+            self.assertFalse(data["errors"])
+            self.assertEqual(data["rows"][-1]["company"],company)
+            self.assertEqual(data["rows"][-1]["refs"],[3])
+            trace = [s["tool"] for s in data["steps"]]
+            self.assertLess(trace.index("market"),trace.index("observe"))
+        with self.assertRaises(ValueError):
+            a.run(q.replace("及披露后5个交易日行情",""),stocks,model)
+        for close in (95,150,None):
+            prices = stocks["sz002594"]["prices"]
+            if close is None:
+                prices.pop("2025-03-31")
+            else:
+                prices["2025-03-31"] = close
+            result = a.run(q,stocks,model)
+            self.assertEqual(len(result["rows"]),2)
+            self.assertIn("无法确定补查对象",result["errors"])
+            self.assertNotIn("observe",[s["tool"] for s in result["steps"]])
+
     def test_no_lookahead(self):
         codes=list(a.NAMES)
         stocks={"sz"+c:dict(name=a.NAMES[c],prices={f"2025-03-{i:02d}":v for i,v in

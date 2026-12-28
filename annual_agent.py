@@ -184,8 +184,10 @@ def market(stocks, codes, cutoff, sessions):
 
 def follow_up(request, rows, options, chat, trace):
     """Use a verified observation to bind one additional company-specific lookup."""
-    ranked = sorted(rows, key=lambda r: Decimal(r["value"].split()[0].rstrip("%").replace(",","")))
-    if len(ranked) != 2 or ranked[0]["value"] == ranked[1]["value"]:
+    def number(row):
+        return Decimal(row["value"].split()[0].rstrip("%").replace(",",""))
+    ranked = sorted(rows, key=number)
+    if len(ranked) != 2 or number(ranked[0]) == number(ranked[1]):
         trace("skip", "首轮证据不足或显示值相同，无法确定补查对象")
         return None
     target = ranked[0 if "较低" in request else 1]["company"]
@@ -236,15 +238,18 @@ def run(q, stocks, chat):
     first, marker, follow = q.partition("补查")
     expected = constraints(first, year)
     if marker:
-        spec = re.fullmatch(r"(较高|较低)一方的(.+?)[。？?]?", follow)
+        spec = re.fullmatch(r"(涨跌幅|最大回撤)?(较高|较低)一方的(.+?)[。？?]?", follow)
         if (not spec or len(codes) != 2 or len(expected["metrics"]) != 1 or expected["yoy"] or
                 any(re.search(p,first) for p in THEMES)):
             raise ValueError("补查需两家公司和一个年度指标，例如比较两家2024年研发强度，补查较高一方的研发人数")
+        basis, _, extra_metric = spec.groups()
+        if basis and not expected["sessions"]:
+            raise ValueError("按行情补查需先指定披露后 5、10、20 或 60 个交易日")
         options = [k for k in BASE if k not in RATIOS.get(expected["metrics"][0],expected["metrics"])]
-        if spec[2] == "相关指标":
+        if extra_metric == "相关指标":
             options.sort(key=lambda k: not k.startswith("研发") if "研发" in first else k != "经营现金流")
         else:
-            options = [k for k in options if re.fullmatch(ALIASES[k],spec[2])]
+            options = [k for k in options if re.fullmatch(ALIASES[k],extra_metric)]
         if not options:
             raise ValueError("请补查尚未取过的基础指标，如研发人数或经营现金流")
     trace("scope", f"{year} 年报 · " + "、".join(NAMES[c] for c in codes))
@@ -308,8 +313,28 @@ def run(q, stocks, chat):
             if gap:
                 findings.append(f"{NAMES[high]}的{m}比{NAMES[low]}高 {diff}。")
     trace("calculate", f"统一单位后计算，共 {len(rows)} 行结果")
+    prices = None
+    if plan["sessions"] and rows:
+        cutoff = max(reports.REPORTS[c+"-"+year][1][:10] for c in codes)
+        try:
+            prices = market(stocks, codes, cutoff, plan["sessions"])
+            trace("market", "在所选年报全部披露后取共同收盘价", dict(cutoff=cutoff,
+                  start=prices["start"], end=prices["end"], sessions=plan["sessions"]))
+        except ValueError as exc:
+            errors.append(str(exc))
+            trace("skip", str(exc))
     if marker:
-        selection = follow_up(follow,rows,options,chat,trace)
+        observations = rows
+        if basis:
+            field = "change" if basis == "涨跌幅" else "drawdown"
+            observations = []
+            if prices and len(rows) == 2:
+                if any(r["jumps"] for r in prices["rows"]):
+                    errors.append("行情存在单期变动达到 20% 的记录，暂停按行情补查")
+                else:
+                    observations = [dict(company=r["company"], metric=basis, value=r[field])
+                                    for r in prices["rows"]]
+        selection = follow_up(follow,observations,options,chat,trace)
         if selection:
             company, extra = selection
             code = next(c for c in codes if NAMES[c] == company)
@@ -323,16 +348,6 @@ def run(q, stocks, chat):
                 trace("skip", errors[-1])
         else:
             errors.append("无法确定补查对象")
-    prices = None
-    if plan["sessions"] and rows:
-        cutoff = max(reports.REPORTS[c+"-"+year][1][:10] for c in codes)
-        try:
-            prices = market(stocks, codes, cutoff, plan["sessions"])
-            trace("market", "在所选年报全部披露后取共同收盘价", dict(cutoff=cutoff,
-                  start=prices["start"], end=prices["end"], sessions=plan["sessions"]))
-        except ValueError as exc:
-            errors.append(str(exc))
-            trace("skip", str(exc))
     trace("finish", f"{len(sources)} 条原文引用 · {len(errors)} 项未完成")
     return dict(question=original, year=year, plan=plan, rows=rows, findings=findings, sources=sources, market=prices,
                 steps=steps, errors=list(dict.fromkeys(errors)))

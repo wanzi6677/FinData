@@ -98,9 +98,11 @@ class StudyTests(unittest.TestCase):
             self.start("changed").get(uid)
 
     def test_http(self):
-        origin="http://127.0.0.1:8770"
+        origin=f"http://127.0.0.1:{research.PORT}"
         with TestClient(research.create_app(self.stocks,self.log,True),base_url=origin) as c:
             self.assertEqual(c.post("/studies",json={"bps":1}).status_code,403)
+            other = {"Origin":f"http://127.0.0.1:{research.PORT+1}"}
+            self.assertEqual(c.post("/studies",json={"bps":1},headers=other).status_code,403)
             c.headers["Origin"]=origin
             for bad in (True,1.5,-1,101,"5"):
                 self.assertEqual(c.post("/studies",json={"bps":bad}).status_code,400)

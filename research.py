@@ -1,5 +1,5 @@
 """Read-only historical price research. Python 3.11+."""
-import json, math, sqlite3, sys, time
+import json, math, os, sqlite3, sys, time
 from contextlib import closing
 from datetime import date
 from http.client import HTTPConnection, HTTPException
@@ -10,6 +10,7 @@ import experiment
 import planner
 
 ROOT = Path(__file__).resolve().parent
+PORT = int(os.getenv("FINAGENT_PORT") or 8770)
 TOOLS = {
     "returns": "区间涨跌幅、谁表现好、收益差",
     "risk": "最大回撤、峰谷与恢复日期",
@@ -148,7 +149,7 @@ def create_app(stocks,log,demo=False,cache=False):
     @app.middleware("http")
     async def local(request: Request,call_next):
         h=request.headers
-        host="127.0.0.1:8770"
+        host=f"127.0.0.1:{PORT}"
         if h.get("host")!=host or (request.method=="POST" and h.get("origin")!="http://"+host):
             return JSONResponse({"error":"只允许本机页面访问"},403)
         if request.method=="POST":
@@ -286,4 +287,6 @@ if __name__=="__main__":
     demo="--demo" in sys.argv or not cfg.exists()
     stocks=load(generate(ROOT/".demo"/"sample.db") if demo else Path(cfg.read_text("utf-8-sig").strip()))
     log=ROOT/(".demo-runs.sqlite" if demo else ".runs.sqlite")
-    uvicorn.run(create_app(stocks,log,demo,"--cache" in sys.argv),host="127.0.0.1",port=8770)
+    if PORT != 8770:
+        log=log.with_stem(f"{log.stem}-{PORT}")
+    uvicorn.run(create_app(stocks,log,demo,"--cache" in sys.argv),host="127.0.0.1",port=PORT)

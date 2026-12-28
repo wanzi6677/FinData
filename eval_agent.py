@@ -70,9 +70,52 @@ def evaluate(model, report=None):
         raise SystemExit("Check failed cases above")
 
 
+def evaluate_market(model):
+    # Synthetic common closes. The first firm finishes higher but has the larger drawdown.
+    dates = ["04-08","04-09","04-10","04-15","04-16","04-17"]
+    paths = {"300750":[100,110,99,100,101,102], "002594":[100,99,98,99,100,101]}
+    cases = [
+        ("对比两家2023年营收和披露后5个交易日走势，补查最大回撤较低一方的研发人数",
+         "2023", [7,11], "002594", 27, "102,844 人"),
+        ("两家2023年经营现金流及披露后5日行情，补查涨跌幅较高一方的研发人数",
+         "2023", [7,11], "300750", 22, "20,604 人"),
+        ("两家2024年归母净利润及披露后5日涨跌，补查涨跌幅较低一方的研发人数",
+         "2024", [9,11], "002594", 33, "121,598 人"),
+        ("两家2024年研发投入及披露后5日回撤，补查最大回撤较高一方的研发人数",
+         "2024", [25,34], "300750", 24, "20,346 人"),
+    ]
+    hits = dict(bm25=0,final=0,agent=0)
+    for q,year,pages,target,page,expected in cases:
+        days = [f"{int(year)+1}-{d}" for d in dates]
+        stocks = {"sz"+c:dict(name=annual_agent.NAMES[c],prices=dict(zip(days,p,strict=True)))
+                  for c,p in paths.items()}
+        keys = [c+"-"+year for c in paths]
+        wanted = set(zip(keys,pages,strict=True)) | {(target+"-"+year,page)}
+        base = {k:reports.retrieve(k,q.replace(year,""))["top_pages"] for k in keys}
+        for stage in ("bm25","final"):
+            hits[stage] += not evidence_at_3(wanted,base,stage)["missing"]
+        result = annual_agent.run(q,stocks,model)
+        refs = {(s["key"],s["page"]) for s in result["sources"]}
+        ok = (not result["errors"] and refs==wanted and len(result["rows"])==3
+              and result["rows"][-1]["company"]==annual_agent.NAMES[target]
+              and result["rows"][-1]["value"]==expected)
+        hits["agent"] += ok
+        print(q, "complete",ok, "missing",sorted(wanted-refs),flush=True)
+    print("Synthetic market, real filings",len(cases),hits)
+    if hits["agent"] != len(cases):
+        raise SystemExit("Market follow-up regression")
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--model",action="store_true",help="Try local LM Studio before rules")
+    parser.add_argument("--market",action="store_true",help="Run four synthetic price scenarios instead")
     parser.add_argument("--report", type=Path, help="Save per-question page misses, values and trace as JSON")
     args=parser.parse_args()
-    evaluate(chat if args.model else offline, args.report)
+    if args.market and args.report:
+        parser.error("--report only applies to the 12 filing questions")
+    model = chat if args.model else offline
+    if args.market:
+        evaluate_market(model)
+    else:
+        evaluate(model, args.report)

@@ -1,5 +1,6 @@
 """Optional short-lived cache for model plans only. Never stores raw questions."""
 import json
+import os
 from concurrent.futures import Future
 from threading import Lock
 
@@ -13,7 +14,7 @@ except ImportError:
     Redis = None
     RedisError = OSError
 
-MODEL = "querylab-agent"
+MODEL = os.getenv("FINAGENT_MODEL") or "querylab-agent"
 TTL = 600
 
 

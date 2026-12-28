@@ -29,7 +29,7 @@ code{font:12px Consolas,monospace;color:#555}details div{font-size:12px;color:#5
 <h1>年报与行情对照</h1>
 <p class="muted">宁德时代、比亚迪　／　2023、2024 年报　／　披露后 5、10、20 或 60 个交易日</p>
 <form><input id="q" required maxlength="180" aria-label="研究问题"><button id="go">开始研究 →</button></form>
-<div class="examples"><span class="muted">示例</span><button>研发强度与行情</button><button>营收与利润同比</button><button>让模型选择指标</button><button>现金流与研发人数</button><button>按结果补查</button></div>
+<div class="examples"><span class="muted">示例</span><button>研发强度与行情</button><button>营收与利润同比</button><button>让模型选择指标</button><button>现金流与研发人数</button><button>按结果补查</button><button>按行情补查</button></div>
 <details id="help"><summary>支持哪些指标？如何核对结果？</summary><p class="muted">可查营收、归母净利润、经营现金流、研发投入、研发人数和前五大客户销售额。研发强度与归母净利率分别用研发投入、归母净利润除以营收。同比以两份年报的原始当年值计算。点击结果中的编号可定位证据，点击页码打开 PDF。其他科目可用<a href="/reports">财报问答</a>检索。</p></details>
 </div>
 <p id="status" role="status"></p>
@@ -48,7 +48,7 @@ code{font:12px Consolas,monospace;color:#555}details div{font-size:12px;color:#5
 </main>
 <script>
 const $=id=>document.getElementById(id), node=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;return el}
-const examples=['比较宁德时代和比亚迪2024年的研发强度及披露后20个交易日的涨跌和回撤','宁德时代2024年营收、归母净利润同比如何？','对比两家公司2024年的盈利能力和研发能力','比亚迪2023年的经营现金流和研发人数','比较两家2024年研发强度，补查较高一方的研发人数']
+const examples=['比较宁德时代和比亚迪2024年的研发强度及披露后20个交易日的涨跌和回撤','宁德时代2024年营收、归母净利润同比如何？','对比两家公司2024年的盈利能力和研发能力','比亚迪2023年的经营现金流和研发人数','比较两家2024年研发强度，补查较高一方的研发人数','比较两家2024年研发强度及披露后5个交易日行情，补查涨跌幅较高一方的研发人数']
 const q=$('q'), statusBox=$('status'), result=$('result'), controls=document.querySelectorAll('.entry button,.entry input')
 const link=(name,href,blank=false)=>{const a=node('a',name);a.href=href;if(blank){a.target='_blank';a.rel='noopener'}return a}
 function table(id,labels,rows){
@@ -63,9 +63,16 @@ function display(d){
  const m=d.market, title=d.year+' 年报研究'+(d.errors.length?' · 部分数据缺失':'')
  const notes='金额按原始单位换算，研发强度为研发投入 / 营收，归母净利率为归母净利润 / 营收。'+(d.plan.yoy?'同比按两年原始当年值计算，比率变动按百分点列示。':'')+' 引用采用 PDF 页序。'
  $('title').textContent=title;$('heading').textContent=d.question;$('errors').textContent=d.errors.join('。');$('notes').textContent=notes
- $('findings').replaceChildren(...d.findings.map(s=>node('p',s)))
+ const findings=[...d.findings]
+ const observed=d.steps.find(s=>s.tool==='observe')?.args
+ const extra=d.rows.find(r=>r.metric.startsWith('补查 · '))
+ if(observed && extra && ['涨跌幅','最大回撤'].includes(observed[0].metric)){
+  const [chosen,other]=[observed.find(r=>r.company===extra.company),observed.find(r=>r.company!==extra.company)]
+  findings.push(chosen.company+'的'+chosen.metric+'为 '+chosen.value+'，'+other.company+'为 '+other.value+'。按'+chosen.metric+(d.question.includes('较低')?'较低':'较高')+'的条件，补查'+chosen.company+'的'+extra.metric.replace('补查 · ','')+'。')
+ }
+ $('findings').replaceChildren(...findings.map(s=>node('p',s)))
  const labels=['公司','指标','当年值',...(d.plan.yoy?['同比']:[]),'证据']
- const lines=['# '+title,'',d.question,'',...d.findings,...d.errors,'','## 财务指标','',labels.join(' | '),labels.map(()=> '---').join(' | ')]
+ const lines=['# '+title,'',d.question,'',...findings,...d.errors,'','## 财务指标','',labels.join(' | '),labels.map(()=> '---').join(' | ')]
  const financial=d.rows.map(r=>{
   const cell=node('span',''), ref=r.refs.map(i=>'['+i+']')
   r.refs.forEach((i,j)=>cell.append(link(ref[j],'#e'+i),' '))
@@ -92,7 +99,9 @@ function display(d){
   return li
  }))
  $('duration').textContent=(d.steps.at(-1).ms/1000).toFixed(2)+' 秒'
+ lines.push('','## 工具调用记录','')
  $('trace').replaceChildren(...d.steps.map((step,i)=>{
+  lines.push((i+1)+'. `'+step.tool+'` (+'+step.ms+' ms) '+step.detail+(step.args?' `'+JSON.stringify(step.args)+'`':''))
   const li=node('li',''),top=node('div','');top.className='line'
   top.append(node('code',String(i+1).padStart(2,'0')+' / '+step.tool),node('small','+'+step.ms+' ms'))
   li.append(top,node('p',step.detail))
