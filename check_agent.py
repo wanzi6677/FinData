@@ -13,6 +13,12 @@ def call(metrics, sessions=0, yoy=False, name="study"):
 
 
 class Agent(unittest.TestCase):
+    def test_recall_by_filing_and_page(self):
+        from eval_agent import evidence_at_3
+        base = {"2023":{"final":[11,11,7]}, "2024":{"final":[3,4,5,11]}}
+        score = evidence_at_3({("2023",11), ("2024",11)}, base, "final")
+        self.assertEqual(score, {"recall":0.5, "missing":[("2024",11)]})
+
     def test_reject(self):
         for q in [None, [], "宁德时代营收", "查比亚迪2025年营收", "比亚迪2023年营收同比",
                   "两家2024年利润预测", "宁德时代与000001在2024年营收", "两家2023和2024年营收",

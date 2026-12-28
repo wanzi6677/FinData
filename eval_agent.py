@@ -1,5 +1,7 @@
 """New question phrasing on the same four filings. No private price data is needed."""
 import argparse
+import json
+from pathlib import Path
 import annual_agent
 import reports
 from research import chat
@@ -25,15 +27,23 @@ def offline(*args, **kwargs):
     raise ConnectionError
 
 
-def evaluate(model):
+def evidence_at_3(wanted, base, stage):
+    # A page number is only unique within its filing. Duplicate chunks count once.
+    missing = sorted((k,p) for k,p in wanted if p not in base[k][stage][:3])
+    return {"recall": 1 - len(missing)/len(wanted), "missing": missing}
+
+
+def evaluate(model, report=None):
     bm25 = rag = cited = correct = calls = 0
+    cases = []
     for q, key, pages, expected in CASES:
         yoy = any(t in q for t in ("同比", "上年", "去年"))
         keys = [key, key[:7]+"2023"] if yoy else [key]*len(pages)
         wanted = set(zip(keys,pages,strict=True))
         # For comparison, give each baseline the same document scope, including both years.
         base = {k:reports.retrieve(k,q.replace(key[-4:], ""))["top_pages"] for k in set(keys)}
-        hits = {stage:all(p in base[k][stage] for k,p in wanted) for stage in ("bm25","final")}
+        evidence = {s:evidence_at_3(wanted,base,s) for s in ("bm25","final")}
+        hits = {s:not score["missing"] for s,score in evidence.items()}
         bm25 += hits["bm25"]
         rag += hits["final"]
         result = annual_agent.run(q,{},model)
@@ -44,9 +54,18 @@ def evaluate(model):
         passed = (wanted == refs and not result["errors"] and len(result["rows"]) == 1 and
                   result["rows"][0][field] == expected)
         correct += passed
+        cases.append(dict(question=q, target=sorted(wanted), baseline=evidence,
+                          expected=expected, actual=result["rows"], cited=sorted(refs),
+                          passed=passed, errors=result["errors"], trace=result["steps"]))
         print(q, hits, "cited", wanted == refs, "value+refs", passed,flush=True)
     print("total",len(CASES),"BM25",bm25,"RAG",rag,"agent refs",cited,
           "agent value+refs",correct,"validated model plans",calls)
+    recall = {s:sum(c["baseline"][s]["recall"] for c in cases)/len(cases)
+              for s in ("bm25","final")}
+    print("mean page Recall@3 (3 chunks per filing)", recall)
+    if report:
+        report.write_text(json.dumps(dict(mean_recall_at_3=recall, validated_plans=calls,
+                                          cases=cases), ensure_ascii=False, indent=2), encoding="utf-8")
     if correct < len(CASES):
         raise SystemExit("Check failed cases above")
 
@@ -54,4 +73,6 @@ def evaluate(model):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--model",action="store_true",help="Try local LM Studio before rules")
-    evaluate(chat if parser.parse_args().model else offline)
+    parser.add_argument("--report", type=Path, help="Save per-question page misses, values and trace as JSON")
+    args=parser.parse_args()
+    evaluate(chat if args.model else offline, args.report)
