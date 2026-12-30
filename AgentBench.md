@@ -1,5 +1,7 @@
 # AgentBench · 智能体评测与故障诊断平台
 
+[独立源码仓库与本地运行说明](https://github.com/wanzi6677/AgentBench)
+
 **工具已经返回了正确的值，为什么整道题仍然失败？** AgentBench 将工具执行和最终答案分开判分，让开发者可以沿着同一道题的调用记录，找到模型选错工具、参数错误、证据缺失或输出格式不符的环节。
 
 平台通过 FastAPI 接入本地模型、OpenAI 兼容接口和 HTTP Agent。React 与 TypeScript 工作台支持跨组查看同一题的执行轨迹，筛选失败样本并按原配置复测。
